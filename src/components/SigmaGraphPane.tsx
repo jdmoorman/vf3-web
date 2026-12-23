@@ -1,0 +1,388 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import Sigma from 'sigma'
+import {
+  extremityArrow,
+  pathCurved,
+  pathLine,
+  pathLoop,
+  sdfCircle,
+  sdfDiamond,
+  sdfSquare,
+  sdfTriangle,
+} from 'sigma/rendering'
+import type { AppGraph, GraphEdgeAttrs, GraphNodeAttrs } from '../lib/layout'
+import { applyForceLayout } from '../lib/layout'
+import { edgeBaseColor } from '../lib/palette'
+
+export type VisualRole = 'normal' | 'matched' | 'signal' | 'dimmed'
+
+export interface NodeVisualOverlay {
+  role: VisualRole
+  accentColor?: string
+  linkedHover?: boolean
+}
+
+export interface EdgeVisualOverlay {
+  role: VisualRole
+  accentColor?: string
+}
+
+export interface SigmaPaneHandle {
+  resetView: () => void
+  focusNodes: (nodeIds: number[]) => void
+  relayout: () => void
+}
+
+interface CustomNodeState {
+  role: VisualRole
+  accentColor: string
+  linkedHover: boolean
+}
+
+interface CustomEdgeState {
+  role: VisualRole
+  accentColor: string
+}
+
+interface CustomGraphState {
+  undirected: boolean
+  useEdgeLabels: boolean
+}
+
+interface SigmaGraphPaneProps {
+  graph: AppGraph
+  kind: 'pattern' | 'target'
+  undirected: boolean
+  useEdgeLabels: boolean
+  nodeOverlays: Map<number, NodeVisualOverlay>
+  edgeOverlays: Map<string, EdgeVisualOverlay>
+  onHoverNode?: (nodeId: number | null) => void
+  onClickNode?: (nodeId: number) => void
+}
+
+export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
+  function SigmaGraphPane(
+    {
+      graph,
+      kind,
+      undirected,
+      useEdgeLabels,
+      nodeOverlays,
+      edgeOverlays,
+      onHoverNode,
+      onClickNode,
+    },
+    ref,
+  ) {
+    const containerRef = useRef<HTMLDivElement | null>(null)
+    const sigmaRef = useRef<Sigma<
+      GraphNodeAttrs,
+      GraphEdgeAttrs,
+      Record<string, unknown>,
+      CustomNodeState,
+      CustomEdgeState,
+      CustomGraphState
+    > | null>(null)
+    const relayoutCountRef = useRef(1)
+    const [webglError, setWebglError] = useState<string | null>(null)
+
+    const onHoverRef = useRef(onHoverNode)
+    const onClickRef = useRef(onClickNode)
+    useEffect(() => {
+      onHoverRef.current = onHoverNode
+      onClickRef.current = onClickNode
+    }, [onHoverNode, onClickNode])
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        resetView() {
+          sigmaRef.current?.getCamera().reset({ duration: 240 })
+        },
+        focusNodes(nodeIds: number[]) {
+          const sigma = sigmaRef.current
+          if (!sigma || nodeIds.length === 0) return
+          let minX = Infinity
+          let maxX = -Infinity
+          let minY = Infinity
+          let maxY = -Infinity
+          let valid = 0
+
+          for (const id of nodeIds) {
+            const key = String(id)
+            if (!graph.hasNode(key)) continue
+            const x = graph.getNodeAttribute(key, 'x')
+            const y = graph.getNodeAttribute(key, 'y')
+            const framed = sigma.graphToFramedGraph({ x, y })
+            minX = Math.min(minX, framed.x)
+            maxX = Math.max(maxX, framed.x)
+            minY = Math.min(minY, framed.y)
+            maxY = Math.max(maxY, framed.y)
+            valid++
+          }
+          if (valid === 0) return
+
+          const cx = (minX + maxX) / 2
+          const cy = (minY + maxY) / 2
+          const span = Math.max(maxX - minX, maxY - minY, 0.22)
+          const ratio = Math.min(1.05, Math.max(0.28, span * 1.85))
+          sigma.getCamera().animate({ x: cx, y: cy, ratio }, { duration: 300 })
+        },
+        relayout() {
+          const sigma = sigmaRef.current
+          if (!sigma) return
+          relayoutCountRef.current += 1
+          applyForceLayout(graph, 7919 * relayoutCountRef.current + graph.order)
+          sigma.refresh()
+          sigma.getCamera().reset({ duration: 280 })
+        },
+      }),
+      [graph],
+    )
+
+    // Initialize / dispose Sigma instance whenever the Graphology instance changes
+    useEffect(() => {
+      const container = containerRef.current
+      if (!container) return
+
+      setWebglError(null)
+      let instance: Sigma<
+        GraphNodeAttrs,
+        GraphEdgeAttrs,
+        Record<string, unknown>,
+        CustomNodeState,
+        CustomEdgeState,
+        CustomGraphState
+      > | null = null
+
+      try {
+        instance = new Sigma<
+          GraphNodeAttrs,
+          GraphEdgeAttrs,
+          Record<string, unknown>,
+          CustomNodeState,
+          CustomEdgeState,
+          CustomGraphState
+        >(graph, container, {
+          primitives: {
+            nodes: {
+              shapes: [sdfCircle(), sdfSquare(), sdfDiamond(), sdfTriangle()],
+              label: {
+                font: {
+                  family: 'Inter, system-ui, sans-serif',
+                  weight: '600',
+                },
+              },
+            },
+            edges: {
+              paths: [pathLine(), pathCurved({ segments: 20 }), pathLoop({ segments: 24 })],
+              extremities: [extremityArrow({ lengthRatio: 4.2, widthRatio: 3.3, margin: 1.5 })],
+              defaultHead: 'arrow',
+              label: {
+                keepUpright: true,
+                textBorder: { width: 2.5, color: '#FFFFFF' },
+              },
+            },
+          },
+          customNodeState: {
+            role: 'normal',
+            accentColor: '',
+            linkedHover: false,
+          },
+          customEdgeState: {
+            role: 'normal',
+            accentColor: '',
+          },
+          customGraphState: {
+            undirected,
+            useEdgeLabels,
+          },
+          settings: {
+            itemSizesReference: 'screen',
+            stagePadding: kind === 'pattern' ? 88 : 44,
+            enableNodeDrag: true,
+            enableEdgeEvents: false,
+            enableCameraRotation: false,
+            renderLabels: true,
+            renderEdgeLabels: true,
+            edgeLabelAnchors: 'allNodes',
+            labelRenderedSizeThreshold: 0,
+            labelDensity: kind === 'pattern' ? 2 : 0.9,
+            minCameraRatio: 0.14,
+            maxCameraRatio: 4,
+            allowInvalidContainer: true,
+          },
+          styles: {
+            nodes: {
+              x: { attribute: 'x' },
+              y: { attribute: 'y' },
+              shape: { attribute: 'shape', defaultValue: 'circle' },
+              size: (attrs, state) => {
+                const isHot = state.isHovered || state.linkedHover
+                if (kind === 'pattern') {
+                  return isHot ? 18 : 14
+                }
+                if (state.role === 'matched') return isHot ? 16 : 13
+                if (state.role === 'signal') return isHot ? 14 : 11
+                if (state.role === 'dimmed') return isHot ? 10 : 7.5
+                return isHot ? 13 : attrs.size
+              },
+              color: (attrs, state) => {
+                if (state.role === 'matched' && state.accentColor) return state.accentColor
+                if (state.role === 'signal' && state.accentColor) return state.accentColor
+                if (state.role === 'dimmed') return '#94A3B8'
+                return attrs.baseColor
+              },
+              opacity: (_attrs, state) => {
+                if (state.isHovered || state.linkedHover) return 1
+                if (state.role === 'dimmed') return 0.45
+                return 1
+              },
+              depth: (_attrs, state) =>
+                state.isHovered || state.linkedHover || state.role === 'matched'
+                  ? 'topNodes'
+                  : 'nodes',
+              zIndex: (_attrs, state) =>
+                state.isHovered || state.linkedHover ? 10 : state.role === 'matched' ? 5 : 0,
+              label: (attrs) => attrs.displayLabel,
+              labelSize: (_attrs, state) =>
+                kind === 'pattern' ? 13 : state.role === 'matched' || state.linkedHover ? 12.5 : 11,
+              labelColor: (_attrs, state) => {
+                if (state.isHovered || state.linkedHover) return '#0F172A'
+                if (state.role === 'matched') return '#0F172A'
+                if (state.role === 'dimmed') return '#94A3B8'
+                return '#334155'
+              },
+              labelVisibility: (_attrs, state) => {
+                if (kind === 'pattern') return 'visible'
+                if (state.isHovered || state.linkedHover || state.role === 'matched') return 'visible'
+                if (state.role === 'dimmed') return 'hidden'
+                return 'auto'
+              },
+              labelPosition: 'right',
+              backdropVisibility: (_attrs, state) =>
+                state.isHovered || state.linkedHover ? 'visible' : 'hidden',
+              backdropColor: '#FFFFFF',
+              backdropBorderColor: (_attrs, state) =>
+                state.accentColor || '#0F172A',
+              backdropBorderWidth: 2,
+              backdropPadding: 4,
+              backdropShadowColor: 'rgba(15, 23, 42, 0.16)',
+              backdropShadowBlur: 8,
+              cursor: 'pointer',
+            },
+            edges: {
+              path: 'line',
+              parallelPath: 'curved',
+              parallelSpread: 0.34,
+              selfLoopPath: 'loop',
+              head: (_attrs, _state, graphState) => (graphState.undirected ? 'none' : 'arrow'),
+              tail: 'none',
+              size: (attrs, state) => {
+                if (kind === 'pattern') return 2.4
+                if (state.role === 'matched') return 3.1
+                if (state.role === 'signal') return 2.2
+                if (state.role === 'dimmed') return 1.25
+                return attrs.size
+              },
+              color: (attrs, state, graphState) => {
+                if (state.role === 'matched') {
+                  return state.accentColor || '#0F172A'
+                }
+                if (state.role === 'signal') {
+                  return state.accentColor || '#3B82F6'
+                }
+                if (state.role === 'dimmed') return '#CBD5E1'
+                return edgeBaseColor(attrs.edgeLabel, graphState.useEdgeLabels)
+              },
+              opacity: (_attrs, state) => {
+                if (state.role === 'matched') return 0.96
+                if (state.role === 'signal') return 0.82
+                if (state.role === 'dimmed') return 0.62
+                return 0.78
+              },
+              depth: (_attrs, state) =>
+                state.role === 'matched' || state.role === 'signal' ? 'topEdges' : 'edges',
+              label: (attrs, _state, graphState) =>
+                graphState.useEdgeLabels ? attrs.edgeLabelText : '',
+              labelSize: kind === 'pattern' ? 11.5 : 10.5,
+              labelColor: (_attrs, state) =>
+                state.role === 'matched' ? '#0F172A' : '#64748B',
+              labelVisibility: (_attrs, state, graphState) => {
+                if (!graphState.useEdgeLabels) return 'hidden'
+                if (kind === 'pattern') return 'visible'
+                if (state.role === 'matched') return 'visible'
+                if (state.role === 'dimmed') return 'hidden'
+                return 'auto'
+              },
+              labelBackgroundColor: 'rgba(255, 255, 255, 0.88)',
+              labelBackgroundPadding: 2,
+            },
+          },
+        })
+      } catch (err) {
+        setWebglError(err instanceof Error ? err.message : 'Unable to initialize WebGL 2 renderer.')
+        return
+      }
+
+      sigmaRef.current = instance
+
+      instance.on('enterNode', ({ node }) => {
+        onHoverRef.current?.(Number(node))
+      })
+      instance.on('leaveNode', () => {
+        onHoverRef.current?.(null)
+      })
+      instance.on('clickNode', ({ node }) => {
+        onClickRef.current?.(Number(node))
+      })
+
+      return () => {
+        instance?.kill()
+        sigmaRef.current = null
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [graph, kind])
+
+    // Sync lightweight visual overlays without recreating Sigma or re-indexing geometry
+    useEffect(() => {
+      const sigma = sigmaRef.current
+      if (!sigma) return
+
+      sigma.setGraphState({ undirected, useEdgeLabels })
+
+      graph.forEachNode((key) => {
+        const id = Number(key)
+        const ov = nodeOverlays.get(id)
+        sigma.setNodeState(key, {
+          role: ov?.role ?? 'normal',
+          accentColor: ov?.accentColor ?? '',
+          linkedHover: ov?.linkedHover ?? false,
+        })
+      })
+
+      graph.forEachEdge((key) => {
+        const ov = edgeOverlays.get(key)
+        sigma.setEdgeState(key, {
+          role: ov?.role ?? 'normal',
+          accentColor: ov?.accentColor ?? '',
+        })
+      })
+
+      sigma.scheduleRefresh({ skipIndexation: true })
+    }, [graph, nodeOverlays, edgeOverlays, undirected, useEdgeLabels])
+
+    if (webglError) {
+      return (
+        <div className="flex h-full w-full items-center justify-center p-6 text-center text-sm text-slate-500">
+          <div className="max-w-xs space-y-2 rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
+            <p className="font-medium text-slate-800">WebGL 2 Renderer Unavailable</p>
+            <p className="text-xs text-slate-500">{webglError}</p>
+          </div>
+        </div>
+      )
+    }
+
+    return <div ref={containerRef} className="graph-surface h-full w-full" />
+  },
+)

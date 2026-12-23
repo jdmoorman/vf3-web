@@ -1,0 +1,837 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Layers,
+  Maximize2,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react'
+import type { SolveResult } from './types/vf3'
+import { graphSpecToWasmInput, type SolverControls } from './types/graph'
+import { PRESETS } from './data/presets'
+import { buildGraphologyGraph } from './lib/layout'
+import { patternColor, patternTint, shapeForNodeLabel } from './lib/palette'
+import { VF3WorkerClient } from './lib/vf3Client'
+import {
+  SigmaGraphPane,
+  type EdgeVisualOverlay,
+  type NodeVisualOverlay,
+  type SigmaPaneHandle,
+} from './components/SigmaGraphPane'
+
+const EMPTY_SOLUTIONS: number[][] = []
+
+function ShapeIcon({ shape, className = 'h-2.5 w-2.5' }: { shape: string; className?: string }) {
+  switch (shape) {
+    case 'square':
+      return (
+        <svg viewBox="0 0 10 10" className={className} fill="currentColor" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="7" height="7" rx="1" />
+        </svg>
+      )
+    case 'diamond':
+      return (
+        <svg viewBox="0 0 10 10" className={className} fill="currentColor" aria-hidden="true">
+          <polygon points="5,0.8 9.2,5 5,9.2 0.8,5" />
+        </svg>
+      )
+    case 'triangle':
+      return (
+        <svg viewBox="0 0 10 10" className={className} fill="currentColor" aria-hidden="true">
+          <polygon points="5,1 9.2,8.8 0.8,8.8" />
+        </svg>
+      )
+    default:
+      return (
+        <svg viewBox="0 0 10 10" className={className} fill="currentColor" aria-hidden="true">
+          <circle cx="5" cy="5" r="3.8" />
+        </svg>
+      )
+  }
+}
+
+export default function App() {
+  const [presetId, setPresetId] = useState<string>(PRESETS[0].id)
+  const preset = useMemo(
+    () => PRESETS.find((p) => p.id === presetId) ?? PRESETS[0],
+    [presetId],
+  )
+
+  const [controls, setControls] = useState<SolverControls>({
+    algorithm: 'vf3l',
+    induced: true,
+    undirected: false,
+    useEdgeLabels: true,
+    allowSelfLoops: false,
+    symmetryBreaking: false,
+    ...PRESETS[0].defaultOptions,
+  })
+
+  const [wasmReady, setWasmReady] = useState(false)
+  const [solving, setSolving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [result, setResult] = useState<SolveResult | null>(null)
+  const [matchIndex, setMatchIndex] = useState(0)
+  const [showAllSignal, setShowAllSignal] = useState(false)
+
+  // Cross-pane hover state: track hovered pattern node ID (or null)
+  const [hoveredPatternNode, setHoveredPatternNode] = useState<number | null>(null)
+  const [hoveredTargetNode, setHoveredTargetNode] = useState<number | null>(null)
+
+  const workerRef = useRef<VF3WorkerClient | null>(null)
+  const latestReqRef = useRef(0)
+  const patternPaneRef = useRef<SigmaPaneHandle | null>(null)
+  const targetPaneRef = useRef<SigmaPaneHandle | null>(null)
+
+  // Build Graphology instances once per preset change
+  const patternGraph = useMemo(
+    () => buildGraphologyGraph(preset.pattern, 'pattern', 101),
+    [preset],
+  )
+  const targetGraph = useMemo(
+    () => buildGraphologyGraph(preset.target, 'target', 2026 + preset.id.length * 37),
+    [preset],
+  )
+
+  // Initialize Web Worker once
+  useEffect(() => {
+    const client = new VF3WorkerClient({
+      onReady: () => setWasmReady(true),
+      onError: (msg) => setError(msg),
+    })
+    workerRef.current = client
+    return () => {
+      client.terminate()
+      workerRef.current = null
+    }
+  }, [])
+
+  // Switching preset resets solver options to the preset's recommended defaults
+  const handleSelectPreset = useCallback((nextId: string) => {
+    const next = PRESETS.find((p) => p.id === nextId)
+    if (!next) return
+    setPresetId(next.id)
+    setControls((prev) => ({
+      ...prev,
+      algorithm: 'vf3l',
+      induced: true,
+      undirected: false,
+      useEdgeLabels: true,
+      allowSelfLoops: false,
+      symmetryBreaking: false,
+      ...next.defaultOptions,
+    }))
+    setMatchIndex(0)
+    setShowAllSignal(false)
+    setHoveredPatternNode(null)
+    setHoveredTargetNode(null)
+  }, [])
+
+  // Run VF3 WASM solver whenever preset or solver controls change
+  useEffect(() => {
+    const client = workerRef.current
+    if (!client) return
+
+    const reqId = ++latestReqRef.current
+    setSolving(true)
+    setError(null)
+
+    const patternInput = graphSpecToWasmInput(preset.pattern)
+    const targetInput = graphSpecToWasmInput(preset.target)
+
+    client
+      .solve(patternInput, targetInput, {
+        algorithm: controls.symmetryBreaking ? 'vf3l' : controls.algorithm,
+        induced: controls.induced,
+        undirected: controls.undirected,
+        useEdgeLabels: controls.useEdgeLabels,
+        allowSelfLoops: controls.allowSelfLoops,
+        symmetryBreaking: controls.symmetryBreaking,
+        maxSolutions: 1000,
+        timeoutMs: 5000,
+      })
+      .then((res) => {
+        if (reqId !== latestReqRef.current) return
+        setWasmReady(true)
+        setResult(res)
+        setMatchIndex(0)
+        setSolving(false)
+      })
+      .catch((err) => {
+        if (reqId !== latestReqRef.current) return
+        setError(err instanceof Error ? err.message : String(err))
+        setSolving(false)
+      })
+  }, [preset, controls])
+
+  const solutions = result?.solutions ?? EMPTY_SOLUTIONS
+  const safeMatchIndex = solutions.length > 0 ? Math.min(matchIndex, solutions.length - 1) : 0
+  const activeSolution = solutions.length > 0 ? solutions[safeMatchIndex] : null
+
+  // Bidirectional lookup between pattern node u and target node f(u) for the active match
+  const { targetToPattern } = useMemo(() => {
+    const map = new Map<number, number>()
+    if (activeSolution) {
+      activeSolution.forEach((targetId, patternId) => {
+        map.set(targetId, patternId)
+      })
+    }
+    return { targetToPattern: map }
+  }, [activeSolution])
+
+  // Determine the linked hovered pair (patternId <-> targetId) across both panes
+  const linkedPatternId =
+    hoveredPatternNode !== null
+      ? hoveredPatternNode
+      : hoveredTargetNode !== null
+        ? (targetToPattern.get(hoveredTargetNode) ?? null)
+        : null
+
+  const linkedTargetId =
+    hoveredTargetNode !== null
+      ? hoveredTargetNode
+      : hoveredPatternNode !== null && activeSolution
+        ? (activeSolution[hoveredPatternNode] ?? null)
+        : null
+
+  // Pattern pane visual overlays
+  const patternNodeOverlays = useMemo(() => {
+    const map = new Map<number, NodeVisualOverlay>()
+    for (const node of preset.pattern.nodes) {
+      map.set(node.id, {
+        role: 'normal',
+        accentColor: patternColor(node.id),
+        linkedHover: linkedPatternId === node.id,
+      })
+    }
+    return map
+  }, [preset.pattern.nodes, linkedPatternId])
+
+  const patternEdgeOverlays = useMemo(() => {
+    const map = new Map<string, EdgeVisualOverlay>()
+    preset.pattern.edges.forEach((edge, idx) => {
+      if (!controls.allowSelfLoops && edge.src === edge.dst) {
+        map.set(`e${idx}`, { role: 'dimmed' })
+      } else {
+        map.set(`e${idx}`, { role: 'normal' })
+      }
+    })
+    return map
+  }, [preset.pattern.edges, controls.allowSelfLoops])
+
+  // Compute all-signal nodes & edges across all returned solutions
+  const signalData = useMemo(() => {
+    const nodes = new Set<number>()
+    const edges = new Set<string>()
+    if (solutions.length === 0) return { nodes, edges }
+
+    // Build quick pattern edge lookup
+    const patternEdgeKeys = new Set<string>()
+    for (const pe of preset.pattern.edges) {
+      if (!controls.allowSelfLoops && pe.src === pe.dst) continue
+      const lbl = controls.useEdgeLabels ? pe.label : 0
+      patternEdgeKeys.add(`${pe.src}:${pe.dst}:${lbl}`)
+      if (controls.undirected) {
+        patternEdgeKeys.add(`${pe.dst}:${pe.src}:${lbl}`)
+      }
+    }
+
+    for (const sol of solutions) {
+      const inv = new Map<number, number>()
+      sol.forEach((tId, pId) => {
+        nodes.add(tId)
+        inv.set(tId, pId)
+      })
+      preset.target.edges.forEach((te, idx) => {
+        if (!controls.allowSelfLoops && te.src === te.dst) return
+        const pSrc = inv.get(te.src)
+        const pDst = inv.get(te.dst)
+        if (pSrc === undefined || pDst === undefined) return
+        const lbl = controls.useEdgeLabels ? te.label : 0
+        if (patternEdgeKeys.has(`${pSrc}:${pDst}:${lbl}`)) {
+          edges.add(`e${idx}`)
+        }
+      })
+    }
+    return { nodes, edges }
+  }, [solutions, preset.pattern.edges, preset.target.edges, controls])
+
+  // Target pane visual overlays (single active match OR all-signal view)
+  const { targetNodeOverlays, targetEdgeOverlays } = useMemo(() => {
+    const nodeMap = new Map<number, NodeVisualOverlay>()
+    const edgeMap = new Map<string, EdgeVisualOverlay>()
+
+    if (solutions.length === 0) {
+      for (const node of preset.target.nodes) {
+        nodeMap.set(node.id, {
+          role: 'normal',
+          linkedHover: linkedTargetId === node.id,
+        })
+      }
+      return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
+    }
+
+    if (showAllSignal) {
+      for (const node of preset.target.nodes) {
+        const isSignal = signalData.nodes.has(node.id)
+        nodeMap.set(node.id, {
+          role: isSignal ? 'signal' : 'dimmed',
+          accentColor: isSignal ? '#2563EB' : undefined,
+          linkedHover: linkedTargetId === node.id,
+        })
+      }
+      preset.target.edges.forEach((_edge, idx) => {
+        const key = `e${idx}`
+        edgeMap.set(key, {
+          role: signalData.edges.has(key) ? 'signal' : 'dimmed',
+          accentColor: signalData.edges.has(key) ? '#1D4ED8' : undefined,
+        })
+      })
+      return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
+    }
+
+    // Active single match view
+    for (const node of preset.target.nodes) {
+      const matchedP = targetToPattern.get(node.id)
+      if (matchedP !== undefined) {
+        nodeMap.set(node.id, {
+          role: 'matched',
+          accentColor: patternColor(matchedP),
+          linkedHover: linkedTargetId === node.id,
+        })
+      } else {
+        nodeMap.set(node.id, {
+          role: 'dimmed',
+          linkedHover: linkedTargetId === node.id,
+        })
+      }
+    }
+
+    const patternEdgeKeys = new Set<string>()
+    for (const pe of preset.pattern.edges) {
+      if (!controls.allowSelfLoops && pe.src === pe.dst) continue
+      const lbl = controls.useEdgeLabels ? pe.label : 0
+      patternEdgeKeys.add(`${pe.src}:${pe.dst}:${lbl}`)
+      if (controls.undirected) {
+        patternEdgeKeys.add(`${pe.dst}:${pe.src}:${lbl}`)
+      }
+    }
+
+    preset.target.edges.forEach((te, idx) => {
+      const key = `e${idx}`
+      if (!controls.allowSelfLoops && te.src === te.dst) {
+        edgeMap.set(key, { role: 'dimmed' })
+        return
+      }
+      const pSrc = targetToPattern.get(te.src)
+      const pDst = targetToPattern.get(te.dst)
+      const lbl = controls.useEdgeLabels ? te.label : 0
+      const isMatchedEdge =
+        pSrc !== undefined && pDst !== undefined && patternEdgeKeys.has(`${pSrc}:${pDst}:${lbl}`)
+      edgeMap.set(key, {
+        role: isMatchedEdge ? 'matched' : 'dimmed',
+        accentColor: isMatchedEdge ? '#0F172A' : undefined,
+      })
+    })
+
+    return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
+  }, [
+    solutions.length,
+    showAllSignal,
+    signalData,
+    preset.target.nodes,
+    preset.target.edges,
+    preset.pattern.edges,
+    targetToPattern,
+    linkedTargetId,
+    controls,
+  ])
+
+  const stepMatch = useCallback(
+    (delta: number) => {
+      if (solutions.length === 0) return
+      setShowAllSignal(false)
+      setMatchIndex((i) => (i + delta + solutions.length) % solutions.length)
+    },
+    [solutions.length],
+  )
+
+  const focusActiveMatch = useCallback(() => {
+    if (showAllSignal) {
+      targetPaneRef.current?.focusNodes(Array.from(signalData.nodes))
+    } else if (activeSolution) {
+      targetPaneRef.current?.focusNodes(activeSolution)
+    }
+  }, [activeSolution, showAllSignal, signalData.nodes])
+
+  // Click any target node participating in a match to jump straight to that embedding
+  const handleTargetNodeClick = useCallback(
+    (targetNodeId: number) => {
+      if (solutions.length === 0) return
+      // Find next solution after current index containing this target node
+      for (let offset = 1; offset <= solutions.length; offset++) {
+        const idx = (safeMatchIndex + offset) % solutions.length
+        if (solutions[idx].includes(targetNodeId)) {
+          setShowAllSignal(false)
+          setMatchIndex(idx)
+          return
+        }
+      }
+    },
+    [solutions, safeMatchIndex],
+  )
+
+  // Keyboard shortcuts: ArrowLeft / ArrowRight to step matches, 'f' to focus
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        stepMatch(1)
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        stepMatch(-1)
+      } else if (e.key === 'f' || e.key === 'F') {
+        focusActiveMatch()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [stepMatch, focusActiveMatch])
+
+  const labelLegend = useMemo(() => {
+    const names = preset.pattern.nodeLabelNames ?? {}
+    return Object.entries(names).map(([k, name]) => ({
+      label: Number(k),
+      name,
+      shape: shapeForNodeLabel(Number(k)),
+    }))
+  }, [preset.pattern.nodeLabelNames])
+
+  return (
+    <div className="flex h-screen w-screen flex-col bg-slate-50 text-slate-900">
+      {/* Top Toolbar */}
+      <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-xs font-semibold tracking-tight text-white">
+              VF3
+            </div>
+            <h1 className="text-sm font-semibold tracking-tight text-slate-900 whitespace-nowrap">
+              VF3 Explorer
+            </h1>
+          </div>
+
+          <div className="h-4 w-px bg-slate-200" />
+
+          {/* Preset Selector */}
+          <label htmlFor="preset-select" className="sr-only">
+            Graph preset
+          </label>
+          <select
+            id="preset-select"
+            value={preset.id}
+            onChange={(e) => handleSelectPreset(e.target.value)}
+            className="h-8 max-w-[260px] truncate rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-800 transition hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-none"
+          >
+            {PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Solver Controls */}
+        <div className="flex items-center gap-2 overflow-x-auto">
+          {/* Induced vs Monomorphism segmented control */}
+          <div
+            role="group"
+            aria-label="Matching semantics"
+            className="inline-flex h-8 items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 text-xs"
+          >
+            <button
+              id="btn-mode-induced"
+              type="button"
+              onClick={() => setControls((c) => ({ ...c, induced: true }))}
+              className={`h-full rounded px-2.5 font-medium transition ${
+                controls.induced
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Induced
+            </button>
+            <button
+              id="btn-mode-mono"
+              type="button"
+              onClick={() => setControls((c) => ({ ...c, induced: false }))}
+              className={`h-full rounded px-2.5 font-medium transition ${
+                !controls.induced
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Monomorphism
+            </button>
+          </div>
+
+          <button
+            id="btn-toggle-unique"
+            type="button"
+            onClick={() => setControls((c) => ({ ...c, symmetryBreaking: !c.symmetryBreaking }))}
+            title="Break pattern automorphisms Aut(G1) to show canonical unique embeddings only"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition ${
+              controls.symmetryBreaking
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Unique
+          </button>
+
+          <button
+            id="btn-toggle-edge-labels"
+            type="button"
+            onClick={() => setControls((c) => ({ ...c, useEdgeLabels: !c.useEdgeLabels }))}
+            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition ${
+              controls.useEdgeLabels
+                ? 'border-blue-200 bg-blue-50 text-blue-800'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            Edge Labels
+          </button>
+
+          <button
+            id="btn-toggle-self-loops"
+            type="button"
+            onClick={() => setControls((c) => ({ ...c, allowSelfLoops: !c.allowSelfLoops }))}
+            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition ${
+              controls.allowSelfLoops
+                ? 'border-blue-200 bg-blue-50 text-blue-800'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            Self-Loops
+          </button>
+
+          <button
+            id="btn-toggle-undirected"
+            type="button"
+            onClick={() => setControls((c) => ({ ...c, undirected: !c.undirected }))}
+            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition ${
+              controls.undirected
+                ? 'border-blue-200 bg-blue-50 text-blue-800'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            Undirected
+          </button>
+
+          <div className="h-4 w-px bg-slate-200" />
+
+          {/* WASM Runtime Status */}
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                error
+                  ? 'bg-rose-500'
+                  : solving
+                    ? 'bg-amber-400'
+                    : wasmReady
+                      ? 'bg-emerald-500'
+                      : 'bg-slate-300'
+              }`}
+            />
+            <span className="font-mono text-[11px]">
+              {error ? 'Error' : solving ? 'Solving' : wasmReady ? 'WASM' : 'Loading'}
+            </span>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Split Workspace */}
+      <main className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+        {/* Left Pane: Pattern Graph G1 */}
+        <section className="relative flex min-h-0 flex-col lg:col-span-4">
+          <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Pattern G₁
+              </h2>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {preset.pattern.nodes.length}V · {preset.pattern.edges.length}E
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                id="btn-pattern-reset"
+                type="button"
+                onClick={() => patternPaneRef.current?.resetView()}
+                title="Reset pattern camera"
+                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                <Maximize2 className="h-3 w-3" />
+                Reset
+              </button>
+              <button
+                id="btn-pattern-relayout"
+                type="button"
+                onClick={() => patternPaneRef.current?.relayout()}
+                title="Recompute pattern force layout"
+                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          <div className="relative min-h-0 flex-1">
+            <SigmaGraphPane
+              ref={patternPaneRef}
+              graph={patternGraph}
+              kind="pattern"
+              undirected={controls.undirected}
+              useEdgeLabels={controls.useEdgeLabels}
+              nodeOverlays={patternNodeOverlays}
+              edgeOverlays={patternEdgeOverlays}
+              onHoverNode={setHoveredPatternNode}
+            />
+
+            {/* Compact Shape Legend Overlay */}
+            {labelLegend.length > 1 && (
+              <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2.5 rounded-md border border-slate-200/90 bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-2xs backdrop-blur-xs">
+                {labelLegend.map((item) => (
+                  <span key={item.label} className="inline-flex items-center gap-1">
+                    <ShapeIcon shape={item.shape} className="h-2.5 w-2.5 text-slate-700" />
+                    <span>{item.name}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Scenario Description Hint */}
+            <div className="pointer-events-none absolute top-3 left-3 max-w-[90%] rounded-md border border-slate-200/80 bg-white/85 px-2.5 py-1.5 text-[11px] leading-snug text-slate-500 backdrop-blur-xs">
+              {preset.description}
+            </div>
+          </div>
+        </section>
+
+        {/* Right Pane: Target Graph G2 */}
+        <section className="relative flex min-h-0 flex-col lg:col-span-8">
+          <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Target G₂
+              </h2>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {preset.target.nodes.length}V · {preset.target.edges.length}E
+              </span>
+              {result && (
+                <>
+                  <span className="text-slate-300">|</span>
+                  <span className="font-mono text-[11px] font-medium text-slate-700 tabular-nums">
+                    {result.count.toLocaleString()}
+                    {result.truncated ? '+' : ''} {result.count === 1 ? 'match' : 'matches'}
+                  </span>
+                  {controls.symmetryBreaking && result.autSize > 1 && (
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 tabular-nums">
+                      |Aut|={result.autSize} · {(result.count * result.autSize).toLocaleString()} raw
+                    </span>
+                  )}
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {result.elapsedMs < 1
+                      ? `${(result.elapsedMs * 1000).toFixed(0)} µs`
+                      : `${result.elapsedMs.toFixed(2)} ms`}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                id="btn-target-focus"
+                type="button"
+                disabled={solutions.length === 0}
+                onClick={focusActiveMatch}
+                title="Zoom camera to active match (F)"
+                className="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
+              >
+                <Crosshair className="h-3 w-3" />
+                Focus
+              </button>
+              <button
+                id="btn-target-reset"
+                type="button"
+                onClick={() => targetPaneRef.current?.resetView()}
+                title="Reset target camera"
+                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                <Maximize2 className="h-3 w-3" />
+                Reset
+              </button>
+              <button
+                id="btn-target-relayout"
+                type="button"
+                onClick={() => targetPaneRef.current?.relayout()}
+                title="Recompute target force layout"
+                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          <div className="relative min-h-0 flex-1">
+            <SigmaGraphPane
+              ref={targetPaneRef}
+              graph={targetGraph}
+              kind="target"
+              undirected={controls.undirected}
+              useEdgeLabels={controls.useEdgeLabels}
+              nodeOverlays={targetNodeOverlays}
+              edgeOverlays={targetEdgeOverlays}
+              onHoverNode={setHoveredTargetNode}
+              onClickNode={handleTargetNodeClick}
+            />
+
+            {error && (
+              <div
+                role="alert"
+                className="absolute top-3 right-3 max-w-sm rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 shadow-xs"
+              >
+                Solver error: {error}
+              </div>
+            )}
+
+            {/* Floating Bottom-Center Match Stepper Dock */}
+            <div className="absolute bottom-3.5 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-2 py-1.5 shadow-sm backdrop-blur-sm">
+              {solutions.length > 0 ? (
+                <>
+                  <button
+                    id="btn-match-prev"
+                    type="button"
+                    onClick={() => stepMatch(-1)}
+                    aria-label="Previous match"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+
+                  <span className="min-w-[104px] text-center font-mono text-xs font-medium text-slate-800 tabular-nums">
+                    {showAllSignal
+                      ? `All (${signalData.nodes.size} nodes)`
+                      : `Match ${safeMatchIndex + 1} / ${solutions.length}`}
+                  </span>
+
+                  <button
+                    id="btn-match-next"
+                    type="button"
+                    onClick={() => stepMatch(1)}
+                    aria-label="Next match"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+
+                  <div className="mx-0.5 h-4 w-px bg-slate-200" />
+
+                  <button
+                    id="btn-toggle-signal"
+                    type="button"
+                    onClick={() => setShowAllSignal((v) => !v)}
+                    title="Highlight every target node participating in at least one match"
+                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition ${
+                      showAllSignal
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    All Signal
+                  </button>
+                </>
+              ) : (
+                <span className="px-3 py-1 text-xs font-medium text-slate-500">
+                  {solving ? 'Searching…' : 'No subgraph matches under current constraints'}
+                </span>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Bottom Mapping & Telemetry Strip */}
+      <footer className="flex h-11 shrink-0 items-center justify-between gap-4 border-t border-slate-200 bg-white px-4">
+        <div className="flex items-center gap-2 overflow-x-auto">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap">
+            Mapping
+          </span>
+          {activeSolution && !showAllSignal ? (
+            <div className="flex items-center gap-1.5">
+              {activeSolution.map((targetId, patternId) => {
+                const pNode = preset.pattern.nodes[patternId]
+                const tNode = preset.target.nodes[targetId]
+                const color = patternColor(patternId)
+                const tint = patternTint(patternId)
+                const isHot = linkedPatternId === patternId
+                return (
+                  <button
+                    key={patternId}
+                    type="button"
+                    onMouseEnter={() => setHoveredPatternNode(patternId)}
+                    onMouseLeave={() => setHoveredPatternNode(null)}
+                    onClick={() => targetPaneRef.current?.focusNodes([targetId])}
+                    style={{
+                      backgroundColor: isHot ? color : tint,
+                      color: isHot ? '#FFFFFF' : '#0F172A',
+                      borderColor: color,
+                    }}
+                    className="inline-flex h-6 items-center gap-1 rounded border px-2 font-mono text-[11px] font-medium transition whitespace-nowrap"
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: isHot ? '#FFFFFF' : color }}
+                    />
+                    <span>{pNode?.name ?? `P${patternId}`}</span>
+                    <span className="opacity-60">→</span>
+                    <span>{tNode?.name ?? `T${targetId}`}</span>
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <span className="text-xs text-slate-400">
+              {showAllSignal
+                ? `Showing union of ${solutions.length} embeddings (${signalData.nodes.size} participating target nodes)`
+                : 'Hover nodes to inspect correspondences · Click a target node to jump to its match'}
+            </span>
+          )}
+        </div>
+
+        <div className="hidden items-center gap-3 font-mono text-[11px] text-slate-400 sm:flex whitespace-nowrap tabular-nums">
+          {result && (
+            <>
+              <span>order [{result.patternOrder.join(',')}]</span>
+              <span>·</span>
+              <span>{result.statesVisited.toLocaleString()} states</span>
+            </>
+          )}
+          <span>·</span>
+          <span>←/→ step · F focus · drag nodes</span>
+        </div>
+      </footer>
+    </div>
+  )
+}
