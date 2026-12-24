@@ -126,12 +126,10 @@ function makeKarateClubPreset(): PresetScenario {
     description:
       'Classic 1977 karate club split network (Mr. Hi vs. Officer factions). Cross-faction kite motif with optional tie-strength edge labels.',
     defaultOptions: {
-      algorithm: 'vf3l',
       induced: true,
       undirected: true,
       useEdgeLabels: false,
       allowSelfLoops: false,
-      symmetryBreaking: true,
     },
     pattern: {
       nodes: patternNodes,
@@ -271,12 +269,10 @@ function makeFeedForwardPreset(): PresetScenario {
     description:
       'Dual-pathway signaling motif with clean induced matches, chorded monomorphism-only matches, and a label-mismatched decoy.',
     defaultOptions: {
-      algorithm: 'vf3l',
       induced: true,
       undirected: false,
       useEdgeLabels: true,
       allowSelfLoops: false,
-      symmetryBreaking: false,
     },
     pattern: {
       nodes: patternNodes,
@@ -361,14 +357,12 @@ function makeSymmetricDiamondPreset(): PresetScenario {
     name: 'Symmetric Diamond Communities',
     tagline: '36 nodes · 62 edges · |Aut(G₁)| = 2',
     description:
-      'Unlabeled community network with a symmetric diamond motif. Toggle "Unique" to collapse automorphism duplicates via symmetry breaking.',
+      'Unlabeled community network with a symmetric diamond motif (|Aut(G₁)| = 2, canonical unique embeddings only).',
     defaultOptions: {
-      algorithm: 'vf3l',
       induced: true,
       undirected: false,
       useEdgeLabels: false,
       allowSelfLoops: false,
-      symmetryBreaking: true,
     },
     pattern: {
       nodes: patternNodes,
@@ -481,12 +475,10 @@ function makeStateMachinePreset(): PresetScenario {
     description:
       'Protocol state machine featuring typed self-loops and bidirectional req/ack pairs rendered natively in Sigma.js v4.',
     defaultOptions: {
-      algorithm: 'vf3l',
       induced: true,
       undirected: false,
       useEdgeLabels: true,
       allowSelfLoops: true,
-      symmetryBreaking: false,
     },
     pattern: {
       nodes: patternNodes,

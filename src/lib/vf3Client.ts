@@ -1,5 +1,16 @@
-import type { GraphInput, SolveOptions, SolveResult, VF3WasmModule } from '../types/vf3'
-import type { WorkerRequest, WorkerResponse } from '../types/graph'
+import type { GraphInput, SolveOptions, VF3WasmModule } from '../types/vf3'
+import type {
+  ExtendedSolveResult,
+  RuntimeBackend,
+  WasmAssetUrls,
+  WorkerRequest,
+  WorkerResponse,
+} from '../types/graph'
+
+interface LoadedRuntime {
+  vf3: VF3WasmModule
+  runtime: RuntimeBackend
+}
 
 function tryResolveUrl(rel: string, base: string | null | undefined): string | null {
   if (!base || !/^https?:\/\//i.test(base)) return null
@@ -14,19 +25,24 @@ function isLocalhostUrl(url: string): boolean {
   return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(url)
 }
 
-function resolveWasmAssetUrls(): { mjsUrl: string; wasmUrl: string } {
-  // 1. Prefer HTML <link> tags if a preview proxy rewrote them to reachable proxy/data/blob URLs
+function resolveWasmAssetUrls(): WasmAssetUrls {
   if (typeof document !== 'undefined') {
     const mjsLink = document.getElementById('vf3-mjs-asset') as HTMLLinkElement | null
     const wasmLink = document.getElementById('vf3-wasm-asset') as HTMLLinkElement | null
+    const jsLink = document.getElementById('vf3-js-asset') as HTMLLinkElement | null
     const rawMjs = mjsLink?.getAttribute('href')
     const rawWasm = wasmLink?.getAttribute('href')
-    if (rawMjs && rawWasm && (rawMjs.startsWith('http') || rawMjs.startsWith('blob:') || rawMjs.startsWith('data:'))) {
-      return { mjsUrl: rawMjs, wasmUrl: rawWasm }
+    const rawJs = jsLink?.getAttribute('href')
+    if (
+      rawMjs &&
+      rawWasm &&
+      rawJs &&
+      (rawMjs.startsWith('http') || rawMjs.startsWith('blob:') || rawMjs.startsWith('data:'))
+    ) {
+      return { mjsUrl: rawMjs, wasmUrl: rawWasm, jsFallbackUrl: rawJs }
     }
   }
 
-  // 2. Prefer import.meta.url over document.baseURI so proxied module hosts beat a synthetic localhost <base>
   const metaUrl = typeof import.meta !== 'undefined' ? import.meta.url : null
   if (metaUrl && /^https?:\/\//i.test(metaUrl)) {
     const rel = metaUrl.includes('/src/') ? '../../wasm/' : '../wasm/'
@@ -35,11 +51,11 @@ function resolveWasmAssetUrls(): { mjsUrl: string; wasmUrl: string } {
       return {
         mjsUrl: new URL('vf3.mjs', base).href,
         wasmUrl: new URL('vf3.wasm', base).href,
+        jsFallbackUrl: new URL('vf3_js.mjs', base).href,
       }
     }
   }
 
-  // 3. Try window.location.href or document.baseURI (preferring non-localhost if available)
   const candidates = [
     typeof window !== 'undefined' ? window.location.href : null,
     typeof document !== 'undefined' ? document.baseURI : null,
@@ -53,91 +69,197 @@ function resolveWasmAssetUrls(): { mjsUrl: string; wasmUrl: string } {
       return {
         mjsUrl: new URL('vf3.mjs', base).href,
         wasmUrl: new URL('vf3.wasm', base).href,
+        jsFallbackUrl: new URL('vf3_js.mjs', base).href,
       }
     }
   }
 
-  return { mjsUrl: './wasm/vf3.mjs', wasmUrl: './wasm/vf3.wasm' }
+  return {
+    mjsUrl: './wasm/vf3.mjs',
+    wasmUrl: './wasm/vf3.wasm',
+    jsFallbackUrl: './wasm/vf3_js.mjs',
+  }
 }
 
-async function loadMainThreadVF3(mjsUrl: string, wasmUrl: string): Promise<VF3WasmModule> {
+async function importViaFetchBlob(
+  url: string,
+  fallbackRelative: string,
+): Promise<(arg?: Record<string, unknown>) => Promise<VF3WasmModule>> {
+  let res: Response
   try {
-    const imported = (await import(/* @vite-ignore */ mjsUrl)) as {
+    res = await fetch(url)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  } catch {
+    res = await fetch(fallbackRelative)
+    if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${fallbackRelative}`)
+  }
+  const code = await res.text()
+  const blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+  try {
+    const imported = (await import(/* @vite-ignore */ blobUrl)) as {
       default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
     }
-    return await imported.default({ locateFile: () => wasmUrl })
+    return imported.default
+  } finally {
+    URL.revokeObjectURL(blobUrl)
+  }
+}
+
+async function fetchBinary(url: string, fallbackRelative: string): Promise<ArrayBuffer> {
+  try {
+    const res = await fetch(url)
+    if (res.ok) return await res.arrayBuffer()
   } catch {
-    // Fallback via fetch() + Blob URL + wasmBinary (works when window.fetch is proxied/intercepted)
-    const fetchMjs = mjsUrl.startsWith('./') || isLocalhostUrl(mjsUrl) ? './wasm/vf3.mjs' : mjsUrl
-    const fetchWasm = wasmUrl.startsWith('./') || isLocalhostUrl(wasmUrl) ? './wasm/vf3.wasm' : wasmUrl
+    // try relative
+  }
+  const res = await fetch(fallbackRelative)
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${fallbackRelative}`)
+  return await res.arrayBuffer()
+}
 
-    const tryFetchPair = async (m: string, w: string) => {
-      const [mjsRes, wasmRes] = await Promise.all([fetch(m), fetch(w)])
-      if (!mjsRes.ok) throw new Error(`HTTP ${mjsRes.status} fetching ${m}`)
-      if (!wasmRes.ok) throw new Error(`HTTP ${wasmRes.status} fetching ${w}`)
-      const [mjsCode, wasmBuf] = await Promise.all([mjsRes.text(), wasmRes.arrayBuffer()])
-      const blobUrl = URL.createObjectURL(new Blob([mjsCode], { type: 'text/javascript' }))
-      try {
-        const imported = (await import(/* @vite-ignore */ blobUrl)) as {
-          default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
-        }
-        return await imported.default({
-          wasmBinary: new Uint8Array(wasmBuf),
-          locateFile: (p: string) => p,
-        })
-      } finally {
-        URL.revokeObjectURL(blobUrl)
-      }
-    }
-
+async function loadMainThreadRuntime(urls: WasmAssetUrls): Promise<LoadedRuntime> {
+  // 1. Try native WebAssembly first
+  try {
     try {
-      return await tryFetchPair(mjsUrl, wasmUrl)
+      const imported = (await import(/* @vite-ignore */ urls.mjsUrl)) as {
+        default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+      }
+      const vf3 = await imported.default({ locateFile: () => urls.wasmUrl })
+      return { vf3, runtime: 'wasm' }
     } catch {
-      return await tryFetchPair(fetchMjs, fetchWasm)
+      const [createMod, wasmBuf] = await Promise.all([
+        importViaFetchBlob(urls.mjsUrl, './wasm/vf3.mjs'),
+        fetchBinary(urls.wasmUrl, './wasm/vf3.wasm'),
+      ])
+      const vf3 = await createMod({
+        wasmBinary: new Uint8Array(wasmBuf),
+        locateFile: (p: string) => p,
+      })
+      return { vf3, runtime: 'wasm' }
+    }
+  } catch {
+    // 2. Fall back to pure-JS WASM2JS build when WebAssembly.instantiate is blocked by strict CSP
+    try {
+      const imported = (await import(/* @vite-ignore */ urls.jsFallbackUrl)) as {
+        default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+      }
+      const vf3 = await imported.default({ locateFile: (p: string) => p })
+      return { vf3, runtime: 'js' }
+    } catch {
+      const createMod = await importViaFetchBlob(urls.jsFallbackUrl, './wasm/vf3_js.mjs')
+      const vf3 = await createMod({ locateFile: (p: string) => p })
+      return { vf3, runtime: 'js' }
     }
   }
+}
+
+function computeAutOrbits(
+  vf3: VF3WasmModule,
+  pattern: GraphInput,
+  options: SolveOptions,
+  autSize: number,
+): number[][] {
+  if (autSize <= 1 || autSize > 256 || pattern.numNodes > 32) return []
+  const selfRes = vf3.solveSubgraph(pattern, pattern, {
+    algorithm: 'vf3l',
+    induced: true,
+    undirected: options.undirected,
+    useEdgeLabels: options.useEdgeLabels,
+    allowSelfLoops: options.allowSelfLoops,
+    symmetryBreaking: false,
+    maxSolutions: 256,
+    timeoutMs: 200,
+  })
+  const n = pattern.numNodes
+  const parent = Array.from({ length: n }, (_, i) => i)
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]]
+      x = parent[x]
+    }
+    return x
+  }
+  const unite = (a: number, b: number) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) {
+      if (ra < rb) parent[rb] = ra
+      else parent[ra] = rb
+    }
+  }
+  for (const perm of selfRes.solutions) {
+    for (let u = 0; u < n; u++) {
+      if (perm[u] !== u) unite(u, perm[u])
+    }
+  }
+  const groups = new Map<number, number[]>()
+  for (let u = 0; u < n; u++) {
+    const r = find(u)
+    const list = groups.get(r)
+    if (list) list.push(u)
+    else groups.set(r, [u])
+  }
+  return Array.from(groups.values()).filter((g) => g.length > 1)
+}
+
+function runMainThreadSolve(
+  loaded: LoadedRuntime,
+  pattern: GraphInput,
+  target: GraphInput,
+  options: SolveOptions,
+): ExtendedSolveResult {
+  const solveOpts: SolveOptions = {
+    ...options,
+    algorithm: 'vf3l',
+    symmetryBreaking: true,
+  }
+  const base = loaded.vf3.solveSubgraph(pattern, target, solveOpts)
+  const autOrbits = computeAutOrbits(loaded.vf3, pattern, solveOpts, base.autSize)
+  return { ...base, autOrbits, runtime: loaded.runtime }
 }
 
 export class VF3WorkerClient {
   private worker: Worker | null = null
-  private fallbackModulePromise: Promise<VF3WasmModule> | null = null
+  private fallbackRuntimePromise: Promise<LoadedRuntime> | null = null
   private useMainThreadFallback = false
   private nextId = 1
-  private urls: { mjsUrl: string; wasmUrl: string }
+  private urls: WasmAssetUrls
   private pending = new Map<
     number,
     {
       pattern: GraphInput
       target: GraphInput
       options: SolveOptions
-      resolve: (res: SolveResult) => void
+      resolve: (res: ExtendedSolveResult) => void
       reject: (err: Error) => void
     }
   >()
-  private onReadyCb?: () => void
+  private onReadyCb?: (runtime: RuntimeBackend) => void
   private onErrorCb?: (msg: string) => void
 
-  constructor(callbacks?: { onReady?: () => void; onError?: (msg: string) => void }) {
+  constructor(callbacks?: {
+    onReady?: (runtime: RuntimeBackend) => void
+    onError?: (msg: string) => void
+  }) {
     this.onReadyCb = callbacks?.onReady
     this.onErrorCb = callbacks?.onError
     this.urls = resolveWasmAssetUrls()
     this.spawn()
   }
 
-  private getMainThreadModule(): Promise<VF3WasmModule> {
-    if (!this.fallbackModulePromise) {
-      const { mjsUrl, wasmUrl } = this.urls
-      this.fallbackModulePromise = loadMainThreadVF3(mjsUrl, wasmUrl)
-        .then((mod) => {
-          this.onReadyCb?.()
-          return mod
+  private getMainThreadRuntime(): Promise<LoadedRuntime> {
+    if (!this.fallbackRuntimePromise) {
+      this.fallbackRuntimePromise = loadMainThreadRuntime(this.urls)
+        .then((loaded) => {
+          this.onReadyCb?.(loaded.runtime)
+          return loaded
         })
         .catch((err) => {
-          this.fallbackModulePromise = null
+          this.fallbackRuntimePromise = null
           throw err
         })
     }
-    return this.fallbackModulePromise
+    return this.fallbackRuntimePromise
   }
 
   private switchToFallback(reason?: string) {
@@ -146,11 +268,11 @@ export class VF3WorkerClient {
     this.useMainThreadFallback = true
     const queued = Array.from(this.pending.values())
     this.pending.clear()
-    void this.getMainThreadModule()
-      .then((vf3) => {
+    void this.getMainThreadRuntime()
+      .then((loaded) => {
         for (const q of queued) {
           try {
-            q.resolve(vf3.solveSubgraph(q.pattern, q.target, q.options))
+            q.resolve(runMainThreadSolve(loaded, q.pattern, q.target, q.options))
           } catch (err) {
             q.reject(err instanceof Error ? err : new Error(String(err)))
           }
@@ -172,7 +294,7 @@ export class VF3WorkerClient {
       this.worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const msg = event.data
         if (msg.type === 'ready') {
-          this.onReadyCb?.()
+          this.onReadyCb?.(msg.runtime)
           return
         }
         if (msg.id === 0 && msg.type === 'error') {
@@ -185,7 +307,6 @@ export class VF3WorkerClient {
           this.pending.delete(msg.id)
           entry.resolve(msg.result)
         } else if (!this.useMainThreadFallback) {
-          // If the worker failed to load WASM on a solve call, seamlessly replay on main thread
           this.switchToFallback(msg.message)
         } else {
           this.pending.delete(msg.id)
@@ -198,8 +319,7 @@ export class VF3WorkerClient {
       const initReq: WorkerRequest = {
         id: 0,
         type: 'init',
-        mjsUrl: this.urls.mjsUrl,
-        wasmUrl: this.urls.wasmUrl,
+        urls: this.urls,
       }
       this.worker.postMessage(initReq)
     } catch {
@@ -207,22 +327,29 @@ export class VF3WorkerClient {
     }
   }
 
-  solve(pattern: GraphInput, target: GraphInput, options: SolveOptions): Promise<SolveResult> {
+  solve(
+    pattern: GraphInput,
+    target: GraphInput,
+    options: SolveOptions,
+  ): Promise<ExtendedSolveResult> {
     if (this.useMainThreadFallback) {
-      return this.getMainThreadModule().then((vf3) => vf3.solveSubgraph(pattern, target, options))
+      return this.getMainThreadRuntime().then((loaded) =>
+        runMainThreadSolve(loaded, pattern, target, options),
+      )
     }
     if (!this.worker) this.spawn()
     if (this.useMainThreadFallback || !this.worker) {
-      return this.getMainThreadModule().then((vf3) => vf3.solveSubgraph(pattern, target, options))
+      return this.getMainThreadRuntime().then((loaded) =>
+        runMainThreadSolve(loaded, pattern, target, options),
+      )
     }
     const id = this.nextId++
-    return new Promise<SolveResult>((resolve, reject) => {
+    return new Promise<ExtendedSolveResult>((resolve, reject) => {
       this.pending.set(id, { pattern, target, options, resolve, reject })
       const req: WorkerRequest = {
         id,
         type: 'solve',
-        mjsUrl: this.urls.mjsUrl,
-        wasmUrl: this.urls.wasmUrl,
+        urls: this.urls,
         pattern,
         target,
         options,

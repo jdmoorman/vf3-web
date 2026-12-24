@@ -32,12 +32,18 @@ export interface PresetScenario {
 }
 
 export interface SolverControls {
-  algorithm: 'vf3l' | 'vf3'
   induced: boolean
   undirected: boolean
   useEdgeLabels: boolean
   allowSelfLoops: boolean
-  symmetryBreaking: boolean
+}
+
+export type RuntimeBackend = 'wasm' | 'js'
+
+export interface ExtendedSolveResult extends SolveResult {
+  /** Non-trivial automorphism vertex orbits of G1 (each orbit has size >= 2). */
+  autOrbits: number[][]
+  runtime: RuntimeBackend
 }
 
 export function graphSpecToWasmInput(spec: GraphSpec): GraphInput {
@@ -58,24 +64,28 @@ export function graphSpecToWasmInput(spec: GraphSpec): GraphInput {
   return { numNodes, nodeLabels, edgeSrc, edgeDst, edgeLabels }
 }
 
+export interface WasmAssetUrls {
+  mjsUrl: string
+  wasmUrl: string
+  jsFallbackUrl: string
+}
+
 export type WorkerRequest =
   | {
       id: number
       type: 'init'
-      mjsUrl: string
-      wasmUrl: string
+      urls: WasmAssetUrls
     }
   | {
       id: number
       type: 'solve'
-      mjsUrl: string
-      wasmUrl: string
+      urls: WasmAssetUrls
       pattern: GraphInput
       target: GraphInput
       options: SolveOptions
     }
 
 export type WorkerResponse =
-  | { id: number; type: 'ready' }
-  | { id: number; type: 'result'; result: SolveResult }
+  | { id: number; type: 'ready'; runtime: RuntimeBackend }
+  | { id: number; type: 'result'; result: ExtendedSolveResult }
   | { id: number; type: 'error'; message: string }

@@ -6,10 +6,13 @@ import {
   Layers,
   Maximize2,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react'
-import type { SolveResult } from './types/vf3'
-import { graphSpecToWasmInput, type SolverControls } from './types/graph'
+import {
+  graphSpecToWasmInput,
+  type ExtendedSolveResult,
+  type RuntimeBackend,
+  type SolverControls,
+} from './types/graph'
 import { PRESETS } from './data/presets'
 import { buildGraphologyGraph } from './lib/layout'
 import { patternColor, patternTint, shapeForNodeLabel } from './lib/palette'
@@ -22,6 +25,7 @@ import {
 } from './components/SigmaGraphPane'
 
 const EMPTY_SOLUTIONS: number[][] = []
+const EMPTY_ORBITS: number[][] = []
 
 function ShapeIcon({ shape, className = 'h-2.5 w-2.5' }: { shape: string; className?: string }) {
   switch (shape) {
@@ -60,25 +64,24 @@ export default function App() {
   )
 
   const [controls, setControls] = useState<SolverControls>({
-    algorithm: 'vf3l',
     induced: true,
     undirected: false,
     useEdgeLabels: true,
     allowSelfLoops: false,
-    symmetryBreaking: false,
     ...PRESETS[0].defaultOptions,
   })
 
-  const [wasmReady, setWasmReady] = useState(false)
+  const [runtimeBackend, setRuntimeBackend] = useState<RuntimeBackend | null>(null)
   const [solving, setSolving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<SolveResult | null>(null)
+  const [result, setResult] = useState<ExtendedSolveResult | null>(null)
   const [matchIndex, setMatchIndex] = useState(0)
   const [showAllSignal, setShowAllSignal] = useState(false)
 
-  // Cross-pane hover state: track hovered pattern node ID (or null)
+  // Cross-pane hover state
   const [hoveredPatternNode, setHoveredPatternNode] = useState<number | null>(null)
   const [hoveredTargetNode, setHoveredTargetNode] = useState<number | null>(null)
+  const [hoveredOrbitIndex, setHoveredOrbitIndex] = useState<number | null>(null)
 
   const workerRef = useRef<VF3WorkerClient | null>(null)
   const latestReqRef = useRef(0)
@@ -95,10 +98,10 @@ export default function App() {
     [preset],
   )
 
-  // Initialize Web Worker once
+  // Initialize solver client once
   useEffect(() => {
     const client = new VF3WorkerClient({
-      onReady: () => setWasmReady(true),
+      onReady: (rt) => setRuntimeBackend(rt),
       onError: (msg) => setError(msg),
     })
     workerRef.current = client
@@ -108,28 +111,25 @@ export default function App() {
     }
   }, [])
 
-  // Switching preset resets solver options to the preset's recommended defaults
   const handleSelectPreset = useCallback((nextId: string) => {
     const next = PRESETS.find((p) => p.id === nextId)
     if (!next) return
     setPresetId(next.id)
-    setControls((prev) => ({
-      ...prev,
-      algorithm: 'vf3l',
+    setControls({
       induced: true,
       undirected: false,
       useEdgeLabels: true,
       allowSelfLoops: false,
-      symmetryBreaking: false,
       ...next.defaultOptions,
-    }))
+    })
     setMatchIndex(0)
     setShowAllSignal(false)
     setHoveredPatternNode(null)
     setHoveredTargetNode(null)
+    setHoveredOrbitIndex(null)
   }, [])
 
-  // Run VF3 WASM solver whenever preset or solver controls change
+  // Run VF3 solver (always with symmetryBreaking: true for canonical unique embeddings)
   useEffect(() => {
     const client = workerRef.current
     if (!client) return
@@ -143,20 +143,21 @@ export default function App() {
 
     client
       .solve(patternInput, targetInput, {
-        algorithm: controls.symmetryBreaking ? 'vf3l' : controls.algorithm,
+        algorithm: 'vf3l',
         induced: controls.induced,
         undirected: controls.undirected,
         useEdgeLabels: controls.useEdgeLabels,
         allowSelfLoops: controls.allowSelfLoops,
-        symmetryBreaking: controls.symmetryBreaking,
+        symmetryBreaking: true,
         maxSolutions: 1000,
         timeoutMs: 5000,
       })
       .then((res) => {
         if (reqId !== latestReqRef.current) return
-        setWasmReady(true)
+        setRuntimeBackend(res.runtime)
         setResult(res)
         setMatchIndex(0)
+        setHoveredOrbitIndex(null)
         setSolving(false)
       })
       .catch((err) => {
@@ -167,34 +168,45 @@ export default function App() {
   }, [preset, controls])
 
   const solutions = result?.solutions ?? EMPTY_SOLUTIONS
+  const autOrbits = result?.autOrbits ?? EMPTY_ORBITS
+  const autSize = result?.autSize ?? 1
   const safeMatchIndex = solutions.length > 0 ? Math.min(matchIndex, solutions.length - 1) : 0
   const activeSolution = solutions.length > 0 ? solutions[safeMatchIndex] : null
 
-  // Bidirectional lookup between pattern node u and target node f(u) for the active match
-  const { targetToPattern } = useMemo(() => {
+  const targetToPattern = useMemo(() => {
     const map = new Map<number, number>()
     if (activeSolution) {
       activeSolution.forEach((targetId, patternId) => {
         map.set(targetId, patternId)
       })
     }
-    return { targetToPattern: map }
+    return map
   }, [activeSolution])
 
-  // Determine the linked hovered pair (patternId <-> targetId) across both panes
-  const linkedPatternId =
-    hoveredPatternNode !== null
-      ? hoveredPatternNode
-      : hoveredTargetNode !== null
-        ? (targetToPattern.get(hoveredTargetNode) ?? null)
-        : null
+  // Linked hovered pattern & target node sets (supports single-node hover OR orbit-chip hover)
+  const { linkedPatternSet, linkedTargetSet } = useMemo(() => {
+    const pSet = new Set<number>()
+    const tSet = new Set<number>()
 
-  const linkedTargetId =
-    hoveredTargetNode !== null
-      ? hoveredTargetNode
-      : hoveredPatternNode !== null && activeSolution
-        ? (activeSolution[hoveredPatternNode] ?? null)
-        : null
+    if (hoveredOrbitIndex !== null && autOrbits[hoveredOrbitIndex]) {
+      for (const pId of autOrbits[hoveredOrbitIndex]) {
+        pSet.add(pId)
+        if (activeSolution && activeSolution[pId] !== undefined) {
+          tSet.add(activeSolution[pId])
+        }
+      }
+    } else if (hoveredPatternNode !== null) {
+      pSet.add(hoveredPatternNode)
+      if (activeSolution && activeSolution[hoveredPatternNode] !== undefined) {
+        tSet.add(activeSolution[hoveredPatternNode])
+      }
+    } else if (hoveredTargetNode !== null) {
+      tSet.add(hoveredTargetNode)
+      const pId = targetToPattern.get(hoveredTargetNode)
+      if (pId !== undefined) pSet.add(pId)
+    }
+    return { linkedPatternSet: pSet, linkedTargetSet: tSet }
+  }, [hoveredOrbitIndex, autOrbits, hoveredPatternNode, hoveredTargetNode, activeSolution, targetToPattern])
 
   // Pattern pane visual overlays
   const patternNodeOverlays = useMemo(() => {
@@ -203,11 +215,11 @@ export default function App() {
       map.set(node.id, {
         role: 'normal',
         accentColor: patternColor(node.id),
-        linkedHover: linkedPatternId === node.id,
+        linkedHover: linkedPatternSet.has(node.id),
       })
     }
     return map
-  }, [preset.pattern.nodes, linkedPatternId])
+  }, [preset.pattern.nodes, linkedPatternSet])
 
   const patternEdgeOverlays = useMemo(() => {
     const map = new Map<string, EdgeVisualOverlay>()
@@ -221,13 +233,12 @@ export default function App() {
     return map
   }, [preset.pattern.edges, controls.allowSelfLoops])
 
-  // Compute all-signal nodes & edges across all returned solutions
+  // Compute union of all participating nodes & edges across all returned matches
   const signalData = useMemo(() => {
     const nodes = new Set<number>()
     const edges = new Set<string>()
     if (solutions.length === 0) return { nodes, edges }
 
-    // Build quick pattern edge lookup
     const patternEdgeKeys = new Set<string>()
     for (const pe of preset.pattern.edges) {
       if (!controls.allowSelfLoops && pe.src === pe.dst) continue
@@ -258,7 +269,7 @@ export default function App() {
     return { nodes, edges }
   }, [solutions, preset.pattern.edges, preset.target.edges, controls])
 
-  // Target pane visual overlays (single active match OR all-signal view)
+  // Target pane visual overlays
   const { targetNodeOverlays, targetEdgeOverlays } = useMemo(() => {
     const nodeMap = new Map<number, NodeVisualOverlay>()
     const edgeMap = new Map<string, EdgeVisualOverlay>()
@@ -267,7 +278,7 @@ export default function App() {
       for (const node of preset.target.nodes) {
         nodeMap.set(node.id, {
           role: 'normal',
-          linkedHover: linkedTargetId === node.id,
+          linkedHover: linkedTargetSet.has(node.id),
         })
       }
       return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
@@ -279,7 +290,7 @@ export default function App() {
         nodeMap.set(node.id, {
           role: isSignal ? 'signal' : 'dimmed',
           accentColor: isSignal ? '#2563EB' : undefined,
-          linkedHover: linkedTargetId === node.id,
+          linkedHover: linkedTargetSet.has(node.id),
         })
       }
       preset.target.edges.forEach((_edge, idx) => {
@@ -292,19 +303,18 @@ export default function App() {
       return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
     }
 
-    // Active single match view
     for (const node of preset.target.nodes) {
       const matchedP = targetToPattern.get(node.id)
       if (matchedP !== undefined) {
         nodeMap.set(node.id, {
           role: 'matched',
           accentColor: patternColor(matchedP),
-          linkedHover: linkedTargetId === node.id,
+          linkedHover: linkedTargetSet.has(node.id),
         })
       } else {
         nodeMap.set(node.id, {
           role: 'dimmed',
-          linkedHover: linkedTargetId === node.id,
+          linkedHover: linkedTargetSet.has(node.id),
         })
       }
     }
@@ -345,7 +355,7 @@ export default function App() {
     preset.target.edges,
     preset.pattern.edges,
     targetToPattern,
-    linkedTargetId,
+    linkedTargetSet,
     controls,
   ])
 
@@ -366,11 +376,9 @@ export default function App() {
     }
   }, [activeSolution, showAllSignal, signalData.nodes])
 
-  // Click any target node participating in a match to jump straight to that embedding
   const handleTargetNodeClick = useCallback(
     (targetNodeId: number) => {
       if (solutions.length === 0) return
-      // Find next solution after current index containing this target node
       for (let offset = 1; offset <= solutions.length; offset++) {
         const idx = (safeMatchIndex + offset) % solutions.length
         if (solutions[idx].includes(targetNodeId)) {
@@ -383,7 +391,6 @@ export default function App() {
     [solutions, safeMatchIndex],
   )
 
-  // Keyboard shortcuts: ArrowLeft / ArrowRight to step matches, 'f' to focus
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -485,21 +492,6 @@ export default function App() {
           </div>
 
           <button
-            id="btn-toggle-unique"
-            type="button"
-            onClick={() => setControls((c) => ({ ...c, symmetryBreaking: !c.symmetryBreaking }))}
-            title="Break pattern automorphisms Aut(G1) to show canonical unique embeddings only"
-            className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition ${
-              controls.symmetryBreaking
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Unique
-          </button>
-
-          <button
             id="btn-toggle-edge-labels"
             type="button"
             onClick={() => setControls((c) => ({ ...c, useEdgeLabels: !c.useEdgeLabels }))}
@@ -540,21 +532,36 @@ export default function App() {
 
           <div className="h-4 w-px bg-slate-200" />
 
-          {/* WASM Runtime Status */}
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap">
+          {/* Runtime Status */}
+          <div
+            title={
+              runtimeBackend === 'js'
+                ? 'Running pure-JS VF3 fallback (WebAssembly blocked by host CSP)'
+                : 'Running VF3 WebAssembly solver'
+            }
+            className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap"
+          >
             <span
               className={`h-2 w-2 rounded-full ${
                 error
                   ? 'bg-rose-500'
                   : solving
                     ? 'bg-amber-400'
-                    : wasmReady
+                    : runtimeBackend
                       ? 'bg-emerald-500'
                       : 'bg-slate-300'
               }`}
             />
             <span className="font-mono text-[11px]">
-              {error ? 'Error' : solving ? 'Solving' : wasmReady ? 'WASM' : 'Loading'}
+              {error
+                ? 'Error'
+                : solving
+                  ? 'Solving'
+                  : runtimeBackend === 'wasm'
+                    ? 'WASM'
+                    : runtimeBackend === 'js'
+                      ? 'JS'
+                      : 'Loading'}
             </span>
           </div>
         </div>
@@ -572,6 +579,23 @@ export default function App() {
               <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                 {preset.pattern.nodes.length}V · {preset.pattern.edges.length}E
               </span>
+              {result && (
+                <span
+                  id="pattern-aut-badge"
+                  title={
+                    autSize > 1
+                      ? `Pattern automorphism group has order ${autSize}. Symmetric permutations are deduplicated so each embedding appears once.`
+                      : 'Trivial automorphism group (asymmetric pattern).'
+                  }
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                    autSize > 1
+                      ? 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  |Aut(G₁)|={autSize}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1">
@@ -609,7 +633,7 @@ export default function App() {
               onHoverNode={setHoveredPatternNode}
             />
 
-            {/* Compact Shape Legend Overlay */}
+            {/* Bottom-Left Shape Legend */}
             {labelLegend.length > 1 && (
               <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2.5 rounded-md border border-slate-200/90 bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-2xs backdrop-blur-xs">
                 {labelLegend.map((item) => (
@@ -618,6 +642,34 @@ export default function App() {
                     <span>{item.name}</span>
                   </span>
                 ))}
+              </div>
+            )}
+
+            {/* Bottom-Right Automorphism Orbits Card */}
+            {result && (
+              <div
+                id="pattern-aut-orbits"
+                className="absolute bottom-3 right-3 flex flex-wrap items-center justify-end gap-1.5 rounded-md border border-slate-200/90 bg-white/92 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-2xs backdrop-blur-xs"
+              >
+                {autSize > 1 && autOrbits.length > 0 ? (
+                  <>
+                    <span className="font-medium text-slate-500">Orbits</span>
+                    {autOrbits.map((orbit, idx) => (
+                      <span
+                        key={orbit.join('-')}
+                        onMouseEnter={() => setHoveredOrbitIndex(idx)}
+                        onMouseLeave={() => setHoveredOrbitIndex(null)}
+                        className="cursor-default rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-900 ring-1 ring-inset ring-amber-200/80 transition hover:bg-amber-100"
+                      >
+                        {orbit.map((id) => preset.pattern.nodes[id]?.name ?? `P${id}`).join(' ↔ ')}
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                  <span className="font-mono text-[10.5px] text-slate-400">
+                    {autSize > 1 ? `|Aut| = ${autSize} (symmetric)` : 'Asymmetric'}
+                  </span>
+                )}
               </div>
             )}
 
@@ -643,11 +695,11 @@ export default function App() {
                   <span className="text-slate-300">|</span>
                   <span className="font-mono text-[11px] font-medium text-slate-700 tabular-nums">
                     {result.count.toLocaleString()}
-                    {result.truncated ? '+' : ''} {result.count === 1 ? 'match' : 'matches'}
+                    {result.truncated ? '+' : ''} unique {result.count === 1 ? 'match' : 'matches'}
                   </span>
-                  {controls.symmetryBreaking && result.autSize > 1 && (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 tabular-nums">
-                      |Aut|={result.autSize} · {(result.count * result.autSize).toLocaleString()} raw
+                  {autSize > 1 && (
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 tabular-nums">
+                      {(result.count * autSize).toLocaleString()} raw
                     </span>
                   )}
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">
@@ -785,7 +837,7 @@ export default function App() {
                 const tNode = preset.target.nodes[targetId]
                 const color = patternColor(patternId)
                 const tint = patternTint(patternId)
-                const isHot = linkedPatternId === patternId
+                const isHot = linkedPatternSet.has(patternId)
                 return (
                   <button
                     key={patternId}
@@ -814,7 +866,7 @@ export default function App() {
           ) : (
             <span className="text-xs text-slate-400">
               {showAllSignal
-                ? `Showing union of ${solutions.length} embeddings (${signalData.nodes.size} participating target nodes)`
+                ? `Showing union of ${solutions.length} unique embeddings (${signalData.nodes.size} participating target nodes)`
                 : 'Hover nodes to inspect correspondences · Click a target node to jump to its match'}
             </span>
           )}
