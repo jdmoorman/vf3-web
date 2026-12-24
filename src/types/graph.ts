@@ -58,13 +58,20 @@ export function graphSpecToWasmInput(spec: GraphSpec): GraphInput {
   return { numNodes, nodeLabels, edgeSrc, edgeDst, edgeLabels }
 }
 
-export type WorkerRequest = {
-  id: number
-  type: 'solve'
-  pattern: GraphInput
-  target: GraphInput
-  options: SolveOptions
-}
+export type WorkerRequest =
+  | {
+      id: number
+      type: 'init'
+      wasmBaseUrl: string
+    }
+  | {
+      id: number
+      type: 'solve'
+      wasmBaseUrl: string
+      pattern: GraphInput
+      target: GraphInput
+      options: SolveOptions
+    }
 
 export type WorkerResponse =
   | { id: number; type: 'ready' }
