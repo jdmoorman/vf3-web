@@ -188,7 +188,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
           settings: {
             autoRescale: 'once',
             itemSizesReference: 'screen',
-            stagePadding: kind === 'pattern' ? 56 : 56,
+            stagePadding: kind === 'pattern' ? 44 : 56,
             enableNodeDrag: true,
             enableEdgeEvents: false,
             enableCameraRotation: false,

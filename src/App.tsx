@@ -92,7 +92,7 @@ export default function App() {
 
   // Draggable & resizable unified floating inspector panel
   const [insetPos, setInsetPos] = useState({ x: 12, y: 12 })
-  const [insetSize, setInsetSize] = useState({ width: 392, patternHeight: 205 })
+  const [insetSize, setInsetSize] = useState({ width: 392, patternHeight: 168 })
   const [patternInfoOpen, setPatternInfoOpen] = useState(true)
   const [targetInfoOpen, setTargetInfoOpen] = useState(true)
   const [searchParamsOpen, setSearchParamsOpen] = useState(true)
@@ -628,19 +628,14 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [stepMatch, focusActiveMatch])
 
+  const patternStats = useMemo(
+    () => computeGraphStats(preset.pattern, Boolean(preset.defaultOptions.undirected)),
+    [preset],
+  )
   const targetStats = useMemo(
     () => computeGraphStats(preset.target, Boolean(preset.defaultOptions.undirected)),
     [preset],
   )
-
-  const labelLegend = useMemo(() => {
-    const names = preset.pattern.nodeLabelNames ?? {}
-    return Object.entries(names).map(([k, name]) => ({
-      label: Number(k),
-      name,
-      shape: shapeForNodeLabel(Number(k)),
-    }))
-  }, [preset.pattern.nodeLabelNames])
 
   // Summary text for hovered pattern node in All Matches mode
   const allMatchesHoverTargets = useMemo(() => {
@@ -816,9 +811,9 @@ export default function App() {
                   </span>
                 </span>
                 {!patternInfoOpen && (
-                  <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
-                    {preset.pattern.nodes.length}n · {preset.pattern.edges.length}e
-                    {result && autSize > 1 ? ` · ${autSize} sym` : ''}
+                  <span className="truncate font-mono text-[10.5px] text-slate-400 tabular-nums">
+                    {preset.pattern.nodes.length} nodes · {preset.pattern.edges.length} edges
+                    {result && autSize > 1 ? ` · ${autSize} symmetries` : ''}
                   </span>
                 )}
               </button>
@@ -891,19 +886,53 @@ export default function App() {
                     </div>
                   )}
 
-                  {labelLegend.length > 1 && (
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-slate-400 whitespace-nowrap">Types</dt>
-                      <dd className="flex flex-wrap items-center justify-end gap-2 text-slate-600">
-                        {labelLegend.map((item) => (
-                          <span key={item.label} className="inline-flex items-center gap-1">
-                            <ShapeIcon shape={item.shape} className="h-2.5 w-2.5 text-slate-700" />
+                  <div className="flex items-start justify-between gap-2 border-t border-slate-100 pt-1">
+                    <dt className="pt-0.5 text-slate-400 whitespace-nowrap">Node labels</dt>
+                    <dd className="flex flex-wrap items-center justify-end gap-1">
+                      {patternStats.nodeLabels.length > 1 ||
+                      Object.keys(preset.pattern.nodeLabelNames ?? {}).length > 1 ? (
+                        patternStats.nodeLabels.map((item) => (
+                          <span
+                            key={item.label}
+                            className="inline-flex items-center gap-1 rounded bg-slate-100/90 px-1.5 py-0.5 text-[10.5px] text-slate-700"
+                          >
+                            <ShapeIcon
+                              shape={shapeForNodeLabel(item.label)}
+                              className="h-2.5 w-2.5 text-slate-600"
+                            />
                             <span>{item.name}</span>
+                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                              {item.count}
+                            </span>
                           </span>
-                        ))}
-                      </dd>
-                    </div>
-                  )}
+                        ))
+                      ) : (
+                        <span className="text-slate-400">Unlabeled</span>
+                      )}
+                    </dd>
+                  </div>
+
+                  <div className="flex items-start justify-between gap-2">
+                    <dt className="pt-0.5 text-slate-400 whitespace-nowrap">Edge labels</dt>
+                    <dd className="flex flex-wrap items-center justify-end gap-1">
+                      {patternStats.edgeLabels.length > 1 ||
+                      Object.keys(preset.pattern.edgeLabelNames ?? {}).length > 1 ? (
+                        patternStats.edgeLabels.map((item) => (
+                          <span
+                            key={item.label}
+                            className="inline-flex items-center gap-1 rounded bg-slate-100/90 px-1.5 py-0.5 text-[10.5px] text-slate-700"
+                          >
+                            <span>{item.name}</span>
+                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                              {item.count}
+                            </span>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-slate-400">Unlabeled</span>
+                      )}
+                    </dd>
+                  </div>
                 </dl>
               )}
             </section>
@@ -934,7 +963,7 @@ export default function App() {
                 </span>
                 {!targetInfoOpen && (
                   <span className="truncate font-mono text-[10.5px] text-slate-400 tabular-nums">
-                    {targetStats.numNodes}n · {targetStats.numEdges}e ·{' '}
+                    {targetStats.numNodes} nodes · {targetStats.numEdges} edges ·{' '}
                     {targetStats.isUndirected ? 'Undirected' : 'Directed'}
                   </span>
                 )}
@@ -960,7 +989,8 @@ export default function App() {
                         </span>
                         {targetStats.selfLoops > 0 && (
                           <span className="font-mono text-[10.5px] text-slate-500 tabular-nums">
-                            · {targetStats.selfLoops} loops
+                            · {targetStats.selfLoops}{' '}
+                            {targetStats.selfLoops === 1 ? 'self-loop' : 'self-loops'}
                           </span>
                         )}
                       </dd>
@@ -976,21 +1006,49 @@ export default function App() {
                       </dd>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-slate-400">Degree</dt>
-                      <dd
-                        title={
-                          targetStats.isUndirected
-                            ? `Average degree ${targetStats.avgDegree.toFixed(2)}, range ${targetStats.minDegree}–${targetStats.maxDegree}`
-                            : `Average in/out-degree ${targetStats.avgDegree.toFixed(2)} · in: ${targetStats.minInDegree}–${targetStats.maxInDegree} · out: ${targetStats.minOutDegree}–${targetStats.maxOutDegree} · total: ${targetStats.minDegree}–${targetStats.maxDegree}`
-                        }
-                        className="font-mono text-slate-700 tabular-nums"
-                      >
-                        {targetStats.isUndirected
-                          ? `${targetStats.avgDegree.toFixed(1)} avg · ${targetStats.minDegree}–${targetStats.maxDegree}`
-                          : `${targetStats.avgDegree.toFixed(1)} in/out · ${targetStats.minDegree}–${targetStats.maxDegree} tot`}
-                      </dd>
-                    </div>
+                    {targetStats.isUndirected ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-400">Average degree</dt>
+                          <dd
+                            title={`Average node degree ${targetStats.avgDegree.toFixed(2)}`}
+                            className="font-mono text-slate-700 tabular-nums"
+                          >
+                            {targetStats.avgDegree.toFixed(1)}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-400">Degree range</dt>
+                          <dd className="font-mono text-slate-700 tabular-nums">
+                            {targetStats.minDegree}–{targetStats.maxDegree}
+                          </dd>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-400">Average in/out degree</dt>
+                          <dd
+                            title={`Average in-degree and average out-degree are always equal (|E| / |V| = ${targetStats.avgDegree.toFixed(2)})`}
+                            className="font-mono text-slate-700 tabular-nums"
+                          >
+                            {targetStats.avgDegree.toFixed(1)}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-400">In-degree range</dt>
+                          <dd className="font-mono text-slate-700 tabular-nums">
+                            {targetStats.minInDegree}–{targetStats.maxInDegree}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-slate-400">Out-degree range</dt>
+                          <dd className="font-mono text-slate-700 tabular-nums">
+                            {targetStats.minOutDegree}–{targetStats.maxOutDegree}
+                          </dd>
+                        </div>
+                      </>
+                    )}
 
                     <div className="flex items-center justify-between gap-2">
                       <dt className="text-slate-400">Components</dt>
@@ -1034,34 +1092,16 @@ export default function App() {
                     </div>
 
                     <div className="flex items-start justify-between gap-2">
-                      <dt className="pt-0.5 text-slate-400 whitespace-nowrap">
-                        Edge labels
-                        {targetStats.edgeLabels.length > 1 && !controls.useEdgeLabels && (
-                          <span
-                            title="Edge labels exist in this graph, but Edge Labels matching is currently off"
-                            className="ml-1 text-[10px] text-slate-400/80"
-                          >
-                            (off)
-                          </span>
-                        )}
-                      </dt>
+                      <dt className="pt-0.5 text-slate-400 whitespace-nowrap">Edge labels</dt>
                       <dd className="flex flex-wrap items-center justify-end gap-1">
                         {targetStats.edgeLabels.length > 1 ? (
                           targetStats.edgeLabels.map((item) => (
                             <span
                               key={item.label}
-                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] ${
-                                controls.useEdgeLabels
-                                  ? 'bg-blue-50/90 text-blue-800 ring-1 ring-inset ring-blue-200/70'
-                                  : 'bg-slate-100/80 text-slate-500'
-                              }`}
+                              className="inline-flex items-center gap-1 rounded bg-slate-100/90 px-1.5 py-0.5 text-[10.5px] text-slate-700"
                             >
                               <span>{item.name}</span>
-                              <span
-                                className={`text-[10px] tabular-nums ${
-                                  controls.useEdgeLabels ? 'text-blue-500' : 'text-slate-400'
-                                }`}
-                              >
+                              <span className="font-mono text-[10px] text-slate-400 tabular-nums">
                                 {item.count}
                               </span>
                             </span>
@@ -1103,7 +1143,7 @@ export default function App() {
                 {!searchParamsOpen && (
                   <span className="truncate font-mono text-[10.5px] text-slate-400">
                     {[
-                      controls.induced ? 'Exact' : 'Extra edges',
+                      controls.induced ? 'Exact edges' : 'Extra edges',
                       controls.useEdgeLabels ? 'Edge labels' : null,
                       controls.allowSelfLoops ? 'Self-loops' : null,
                       controls.undirected ? 'Undirected' : null,
@@ -1245,7 +1285,7 @@ export default function App() {
                         title={`${(result.count * autSize).toLocaleString()} total mappings before deduplicating ${autSize}× pattern symmetries`}
                         className="text-slate-400"
                       >
-                        ({(result.count * autSize).toLocaleString()} w/ symmetries)
+                        ({(result.count * autSize).toLocaleString()} with symmetries)
                       </span>
                     )}
                   </div>
