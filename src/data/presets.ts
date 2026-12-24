@@ -16,7 +16,7 @@ function makeKarateClubPreset(): PresetScenario {
     { id: 0, label: 0, name: 'H₁', x: -1.25, y: 0.85 },
     { id: 1, label: 0, name: 'H₂', x: -1.25, y: -0.85 },
     { id: 2, label: 1, name: 'O₁', x: 0.15, y: 0.0 },
-    { id: 3, label: 1, name: 'O₂', x: 1.45, y: 0.0 },
+    { id: 3, label: 1, name: 'O₂', x: 1.85, y: 0.0 },
   ]
   const patternEdges: EdgeSpec[] = [
     { src: 0, dst: 1, label: 2 },
