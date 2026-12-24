@@ -709,32 +709,10 @@ export default function App() {
       <main className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
         {/* Left Pane: Pattern Graph */}
         <section className="relative flex min-h-0 flex-col lg:col-span-4">
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Pattern
-              </h2>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
-                {preset.pattern.nodes.length} nodes · {preset.pattern.edges.length} edges
-              </span>
-              {result && (
-                <span
-                  id="pattern-aut-badge"
-                  title={
-                    autSize > 1
-                      ? `This pattern has ${autSize} symmetries (automorphism group |Aut| = ${autSize}). Swapping equivalent nodes leaves the pattern unchanged, so duplicate permutations are hidden automatically.`
-                      : 'This pattern has no internal symmetries (automorphism group |Aut| = 1).'
-                  }
-                  className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums whitespace-nowrap ${
-                    autSize > 1
-                      ? 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80'
-                      : 'bg-slate-100 text-slate-500'
-                  }`}
-                >
-                  {autSize > 1 ? `${autSize} symmetries` : 'No symmetries'}
-                </span>
-              )}
-            </div>
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Pattern
+            </h2>
 
             <div className="flex items-center gap-1">
               <button
@@ -771,101 +749,104 @@ export default function App() {
               onHoverNode={setHoveredPatternNode}
             />
 
-            {/* Bottom-Left Shape Legend */}
-            {labelLegend.length > 1 && (
-              <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2.5 rounded-md border border-slate-200/90 bg-white/90 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-2xs backdrop-blur-xs">
-                {labelLegend.map((item) => (
-                  <span key={item.label} className="inline-flex items-center gap-1">
-                    <ShapeIcon shape={item.shape} className="h-2.5 w-2.5 text-slate-700" />
-                    <span>{item.name}</span>
-                  </span>
-                ))}
-              </div>
-            )}
+            {/* Rectangular Pattern Info Panel */}
+            <aside
+              aria-label="Pattern information"
+              className="absolute top-3 left-3 w-[264px] max-w-[calc(100%-24px)] rounded-lg border border-slate-200/90 bg-white/94 p-3 shadow-xs backdrop-blur-xs"
+            >
+              <p className="text-[11.5px] leading-snug text-slate-600">{preset.description}</p>
 
-            {/* Bottom-Right Equivalent Nodes Card */}
-            {result && autSize > 1 && (
-              <div
-                id="pattern-aut-orbits"
-                title="Nodes in the same group are structurally interchangeable without changing the pattern"
-                className="absolute bottom-3 right-3 flex flex-wrap items-center justify-end gap-1.5 rounded-md border border-slate-200/90 bg-white/92 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-2xs backdrop-blur-xs"
-              >
-                {autOrbits.length > 0 ? (
-                  <>
-                    <span className="font-medium text-slate-500">Equivalent nodes</span>
-                    {autOrbits.map((orbit, idx) => {
-                      const color = roleColor(orbit[0])
-                      const tint = roleTint(orbit[0])
-                      const isHot = hoveredEquivGroup === idx
-                      return (
-                        <span
-                          key={orbit.join('-')}
-                          onMouseEnter={() => setHoveredEquivGroup(idx)}
-                          onMouseLeave={() => setHoveredEquivGroup(null)}
-                          style={{
-                            backgroundColor: isHot ? color : tint,
-                            color: isHot ? '#FFFFFF' : '#0F172A',
-                            borderColor: color,
-                          }}
-                          className="inline-flex cursor-default items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-medium transition"
-                        >
-                          <span
-                            className="h-1.5 w-1.5 rounded-full"
-                            style={{ backgroundColor: isHot ? '#FFFFFF' : color }}
-                          />
-                          {orbit.map((id) => preset.pattern.nodes[id]?.name ?? `P${id}`).join(' ↔ ')}
-                        </span>
-                      )
-                    })}
-                  </>
-                ) : (
-                  <span className="font-mono text-[10.5px] text-amber-800">
-                    {autSize} symmetries
-                  </span>
+              <dl className="mt-2.5 space-y-1.5 border-t border-slate-100 pt-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-slate-400">Size</dt>
+                  <dd className="font-mono text-slate-700 tabular-nums">
+                    {preset.pattern.nodes.length} nodes · {preset.pattern.edges.length} edges
+                  </dd>
+                </div>
+
+                {result && (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-400">Symmetry</dt>
+                    <dd>
+                      <span
+                        id="pattern-aut-badge"
+                        title={
+                          autSize > 1
+                            ? `This pattern has ${autSize} symmetries (automorphism group |Aut| = ${autSize}). Swapping equivalent nodes leaves the pattern unchanged, so duplicate permutations are hidden automatically.`
+                            : 'This pattern has no internal symmetries (automorphism group |Aut| = 1).'
+                        }
+                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums ${
+                          autSize > 1
+                            ? 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {autSize > 1 ? `${autSize} symmetries` : 'No symmetries'}
+                      </span>
+                    </dd>
+                  </div>
                 )}
-              </div>
-            )}
 
-            {/* Scenario Description Hint */}
-            <div className="pointer-events-none absolute top-3 left-3 max-w-[90%] rounded-md border border-slate-200/80 bg-white/85 px-2.5 py-1.5 text-[11px] leading-snug text-slate-500 backdrop-blur-xs">
-              {preset.description}
-            </div>
+                {result && autSize > 1 && autOrbits.length > 0 && (
+                  <div
+                    id="pattern-aut-orbits"
+                    title="Nodes in the same group are structurally interchangeable without changing the pattern"
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <dt className="text-slate-400 whitespace-nowrap">Equivalent</dt>
+                    <dd className="flex flex-wrap items-center justify-end gap-1">
+                      {autOrbits.map((orbit, idx) => {
+                        const color = roleColor(orbit[0])
+                        const tint = roleTint(orbit[0])
+                        const isHot = hoveredEquivGroup === idx
+                        return (
+                          <span
+                            key={orbit.join('-')}
+                            onMouseEnter={() => setHoveredEquivGroup(idx)}
+                            onMouseLeave={() => setHoveredEquivGroup(null)}
+                            style={{
+                              backgroundColor: isHot ? color : tint,
+                              color: isHot ? '#FFFFFF' : '#0F172A',
+                              borderColor: color,
+                            }}
+                            className="inline-flex cursor-default items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-medium transition"
+                          >
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: isHot ? '#FFFFFF' : color }}
+                            />
+                            {orbit.map((id) => preset.pattern.nodes[id]?.name ?? `P${id}`).join(' ↔ ')}
+                          </span>
+                        )
+                      })}
+                    </dd>
+                  </div>
+                )}
+
+                {labelLegend.length > 1 && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <dt className="text-slate-400 whitespace-nowrap">Types</dt>
+                    <dd className="flex flex-wrap items-center justify-end gap-2 text-slate-600">
+                      {labelLegend.map((item) => (
+                        <span key={item.label} className="inline-flex items-center gap-1">
+                          <ShapeIcon shape={item.shape} className="h-2.5 w-2.5 text-slate-700" />
+                          <span>{item.name}</span>
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </aside>
           </div>
         </section>
 
         {/* Right Pane: Target Graph */}
         <section className="relative flex min-h-0 flex-col lg:col-span-8">
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Target
-              </h2>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
-                {preset.target.nodes.length} nodes · {preset.target.edges.length} edges
-              </span>
-              {result && (
-                <>
-                  <span className="text-slate-300">|</span>
-                  <span className="font-mono text-[11px] font-medium text-slate-700 tabular-nums whitespace-nowrap">
-                    {result.count.toLocaleString()}
-                    {result.truncated ? '+' : ''} unique {result.count === 1 ? 'match' : 'matches'}
-                  </span>
-                  {autSize > 1 && (
-                    <span
-                      title={`${(result.count * autSize).toLocaleString()} total mappings before deduplicating ${autSize}× pattern symmetries`}
-                      className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] text-slate-500 tabular-nums whitespace-nowrap"
-                    >
-                      {(result.count * autSize).toLocaleString()} with symmetries
-                    </span>
-                  )}
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
-                    {result.elapsedMs < 1
-                      ? `${(result.elapsedMs * 1000).toFixed(0)} µs`
-                      : `${result.elapsedMs.toFixed(2)} ms`}
-                  </span>
-                </>
-              )}
-            </div>
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Target
+            </h2>
 
             <div className="flex items-center gap-1">
               <button
@@ -914,6 +895,59 @@ export default function App() {
               onClickNode={handleTargetNodeClick}
             />
 
+            {/* Rectangular Target Info Panel */}
+            <aside
+              aria-label="Target information"
+              className="pointer-events-auto absolute top-3 left-3 w-[232px] max-w-[calc(100%-24px)] rounded-lg border border-slate-200/90 bg-white/94 p-3 shadow-xs backdrop-blur-xs"
+            >
+              <dl className="space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-slate-400">Size</dt>
+                  <dd className="font-mono text-slate-700 tabular-nums">
+                    {preset.target.nodes.length} nodes · {preset.target.edges.length} edges
+                  </dd>
+                </div>
+
+                {result && (
+                  <>
+                    <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5">
+                      <dt className="text-slate-400">Matches</dt>
+                      <dd className="font-mono font-medium text-slate-900 tabular-nums">
+                        {result.count.toLocaleString()}
+                        {result.truncated ? '+' : ''} unique
+                      </dd>
+                    </div>
+
+                    {autSize > 1 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-slate-400">With symmetries</dt>
+                        <dd
+                          title={`${(result.count * autSize).toLocaleString()} total mappings before deduplicating ${autSize}× pattern symmetries`}
+                          className="font-mono text-slate-500 tabular-nums"
+                        >
+                          {(result.count * autSize).toLocaleString()}
+                        </dd>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5">
+                      <dt className="text-slate-400">Search</dt>
+                      <dd
+                        title={`VF3 node matching order: [${result.patternOrder.join(', ')}]`}
+                        className="font-mono text-slate-500 tabular-nums"
+                      >
+                        {result.elapsedMs < 1
+                          ? `${(result.elapsedMs * 1000).toFixed(0)} µs`
+                          : `${result.elapsedMs.toFixed(2)} ms`}
+                        {' · '}
+                        {result.statesVisited.toLocaleString()} steps
+                      </dd>
+                    </div>
+                  </>
+                )}
+              </dl>
+            </aside>
+
             {error && (
               <div
                 role="alert"
@@ -923,55 +957,123 @@ export default function App() {
               </div>
             )}
 
-            {/* Floating Bottom-Center Match Stepper Dock */}
-            <div className="absolute bottom-3.5 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-2 py-1.5 shadow-sm backdrop-blur-sm">
+            {/* Floating Bottom-Center Match Navigator + Mapping Dock */}
+            <div className="absolute bottom-3.5 left-1/2 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center rounded-xl border border-slate-200/90 bg-white/95 shadow-sm backdrop-blur-sm">
               {solutions.length > 0 ? (
                 <>
-                  <button
-                    id="btn-match-prev"
-                    type="button"
-                    onClick={() => stepMatch(-1)}
-                    aria-label="Previous match"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
+                  {/* Stepper Controls Row */}
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+                    <button
+                      id="btn-match-prev"
+                      type="button"
+                      onClick={() => stepMatch(-1)}
+                      aria-label="Previous match"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
 
-                  <span className="min-w-[116px] text-center font-mono text-xs font-medium text-slate-800 tabular-nums">
-                    {showAllMatches
-                      ? `All (${allMatchesUnion.nodes.size} nodes)`
-                      : `Match ${safeMatchIndex + 1} / ${solutions.length}`}
-                  </span>
+                    <span className="min-w-[116px] text-center font-mono text-xs font-medium text-slate-800 tabular-nums">
+                      {showAllMatches
+                        ? `All (${allMatchesUnion.nodes.size} nodes)`
+                        : `Match ${safeMatchIndex + 1} / ${solutions.length}`}
+                    </span>
 
-                  <button
-                    id="btn-match-next"
-                    type="button"
-                    onClick={() => stepMatch(1)}
-                    aria-label="Next match"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
+                    <button
+                      id="btn-match-next"
+                      type="button"
+                      onClick={() => stepMatch(1)}
+                      aria-label="Next match"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
 
-                  <div className="mx-0.5 h-4 w-px bg-slate-200" />
+                    <div className="mx-0.5 h-4 w-px bg-slate-200" />
 
-                  <button
-                    id="btn-toggle-signal"
-                    type="button"
-                    onClick={() => setShowAllMatches((v) => !v)}
-                    title="Highlight every target node and edge that appears in at least one match"
-                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition whitespace-nowrap ${
-                      showAllMatches
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <Layers className="h-3.5 w-3.5" />
-                    All Matches
-                  </button>
+                    <button
+                      id="btn-toggle-signal"
+                      type="button"
+                      onClick={() => setShowAllMatches((v) => !v)}
+                      title="Highlight every target node and edge that appears in at least one match"
+                      className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition whitespace-nowrap ${
+                        showAllMatches
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      All Matches
+                    </button>
+                  </div>
+
+                  {/* Integrated Mapping Row */}
+                  <div className="flex w-full items-center justify-center gap-1.5 overflow-x-auto border-t border-slate-100 px-3 py-1.5">
+                    {activeSolution && !showAllMatches ? (
+                      equivClasses.map((group) => {
+                        const repId = group[0]
+                        const color = roleColor(repId)
+                        const tint = roleTint(repId)
+                        const isHot = group.some((pId) => linkedPatternSet.has(pId))
+                        const pNames = group.map(
+                          (pId) => preset.pattern.nodes[pId]?.name ?? `P${pId}`,
+                        )
+                        const tIds = group
+                          .map((pId) => activeSolution[pId])
+                          .filter((id): id is number => id !== undefined)
+                        const tNames = tIds.map(
+                          (tId) => preset.target.nodes[tId]?.name ?? `T${tId}`,
+                        )
+                        return (
+                          <button
+                            key={group.join('-')}
+                            type="button"
+                            onMouseEnter={() => setHoveredPatternNode(repId)}
+                            onMouseLeave={() => setHoveredPatternNode(null)}
+                            onClick={() => targetPaneRef.current?.focusNodes(tIds)}
+                            style={{
+                              backgroundColor: isHot ? color : tint,
+                              color: isHot ? '#FFFFFF' : '#0F172A',
+                              borderColor: color,
+                            }}
+                            className="inline-flex h-6 items-center gap-1 rounded border px-2 font-mono text-[11px] font-medium transition whitespace-nowrap"
+                          >
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: isHot ? '#FFFFFF' : color }}
+                            />
+                            <span>{pNames.join(', ')}</span>
+                            <span className="opacity-60">→</span>
+                            <span>{tNames.join(', ')}</span>
+                          </button>
+                        )
+                      })
+                    ) : allMatchesHoverTargets ? (
+                      <span className="flex items-center gap-1.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: roleColor(allMatchesHoverTargets.patternId) }}
+                        />
+                        <span className="font-semibold">{allMatchesHoverTargets.patternName}</span>
+                        <span className="text-slate-400">matches</span>
+                        <span>
+                          {allMatchesHoverTargets.targetNames.length > 0
+                            ? allMatchesHoverTargets.targetNames.join(', ')
+                            : 'no target nodes'}
+                        </span>
+                        <span className="text-slate-400">
+                          ({allMatchesHoverTargets.targetNames.length})
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                        Hover a pattern node to see all its target matches
+                      </span>
+                    )}
+                  </div>
                 </>
               ) : (
-                <span className="px-3 py-1 text-xs font-medium text-slate-500">
+                <span className="px-4 py-2 text-xs font-medium text-slate-500">
                   {solving ? 'Searching…' : 'No matches found under current rules'}
                 </span>
               )}
@@ -979,86 +1081,6 @@ export default function App() {
           </div>
         </section>
       </main>
-
-      {/* Bottom Mapping & Telemetry Strip */}
-      <footer className="flex h-11 shrink-0 items-center justify-between gap-4 border-t border-slate-200 bg-white px-4">
-        <div className="flex items-center gap-2 overflow-x-auto">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap">
-            Mapping
-          </span>
-          {activeSolution && !showAllMatches ? (
-            <div className="flex items-center gap-1.5">
-              {equivClasses.map((group) => {
-                const repId = group[0]
-                const color = roleColor(repId)
-                const tint = roleTint(repId)
-                const isHot = group.some((pId) => linkedPatternSet.has(pId))
-                const pNames = group.map((pId) => preset.pattern.nodes[pId]?.name ?? `P${pId}`)
-                const tIds = group
-                  .map((pId) => activeSolution[pId])
-                  .filter((id): id is number => id !== undefined)
-                const tNames = tIds.map((tId) => preset.target.nodes[tId]?.name ?? `T${tId}`)
-                return (
-                  <button
-                    key={group.join('-')}
-                    type="button"
-                    onMouseEnter={() => setHoveredPatternNode(repId)}
-                    onMouseLeave={() => setHoveredPatternNode(null)}
-                    onClick={() => targetPaneRef.current?.focusNodes(tIds)}
-                    style={{
-                      backgroundColor: isHot ? color : tint,
-                      color: isHot ? '#FFFFFF' : '#0F172A',
-                      borderColor: color,
-                    }}
-                    className="inline-flex h-6 items-center gap-1 rounded border px-2 font-mono text-[11px] font-medium transition whitespace-nowrap"
-                  >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: isHot ? '#FFFFFF' : color }}
-                    />
-                    <span>{pNames.join(', ')}</span>
-                    <span className="opacity-60">→</span>
-                    <span>{tNames.join(', ')}</span>
-                  </button>
-                )
-              })}
-            </div>
-          ) : allMatchesHoverTargets ? (
-            <span className="flex items-center gap-1.5 font-mono text-xs text-slate-700 whitespace-nowrap">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: roleColor(allMatchesHoverTargets.patternId) }}
-              />
-              <span className="font-semibold">{allMatchesHoverTargets.patternName}</span>
-              <span className="text-slate-400">matches</span>
-              <span>
-                {allMatchesHoverTargets.targetNames.length > 0
-                  ? allMatchesHoverTargets.targetNames.join(', ')
-                  : 'no target nodes'}
-              </span>
-              <span className="text-slate-400">
-                ({allMatchesHoverTargets.targetNames.length})
-              </span>
-            </span>
-          ) : (
-            <span className="text-xs text-slate-400 whitespace-nowrap">
-              {showAllMatches
-                ? `Showing all ${solutions.length} matches (${allMatchesUnion.nodes.size} target nodes) — hover any pattern node to see all its target matches`
-                : 'Hover nodes to highlight matches · Click a target node to jump to its match'}
-            </span>
-          )}
-        </div>
-
-        <div className="hidden items-center gap-3 font-mono text-[11px] text-slate-400 sm:flex whitespace-nowrap tabular-nums">
-          {result && (
-            <span title={`VF3 node matching order: [${result.patternOrder.join(', ')}]`}>
-              {result.statesVisited.toLocaleString()} search steps
-            </span>
-          )}
-          <span>·</span>
-          <span>←/→ step · F focus · drag nodes</span>
-        </div>
-      </footer>
     </div>
   )
 }
