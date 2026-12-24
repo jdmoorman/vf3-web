@@ -208,6 +208,8 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
             edgeLabelAnchors: 'allNodes',
             labelRenderedSizeThreshold: 0,
             labelDensity: kind === 'pattern' ? 2 : 0.9,
+            zoomingRatio: 1.15,
+            zoomDuration: 180,
             minCameraRatio: 0.14,
             maxCameraRatio: 4,
             allowInvalidContainer: true,
