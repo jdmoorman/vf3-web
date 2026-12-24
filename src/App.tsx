@@ -10,11 +10,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Crosshair,
   GripVertical,
   Layers,
-  Maximize2,
-  RefreshCw,
 } from 'lucide-react'
 import {
   graphSpecToWasmInput,
@@ -95,18 +92,14 @@ export default function App() {
 
   // Draggable & resizable unified floating inspector panel
   const [insetPos, setInsetPos] = useState({ x: 12, y: 12 })
-  const [insetSize, setInsetSize] = useState(() => ({
-    width: 392,
-    height:
-      typeof window !== 'undefined' ? Math.min(820, Math.max(460, window.innerHeight - 72)) : 760,
-  }))
+  const [insetSize, setInsetSize] = useState({ width: 392, patternHeight: 205 })
   const [patternInfoOpen, setPatternInfoOpen] = useState(true)
   const [targetInfoOpen, setTargetInfoOpen] = useState(true)
+  const [searchParamsOpen, setSearchParamsOpen] = useState(true)
   const workspaceRef = useRef<HTMLElement | null>(null)
 
   const workerRef = useRef<VF3WorkerClient | null>(null)
   const latestReqRef = useRef(0)
-  const patternPaneRef = useRef<SigmaPaneHandle | null>(null)
   const targetPaneRef = useRef<SigmaPaneHandle | null>(null)
 
   const startInsetDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
@@ -160,21 +153,24 @@ export default function App() {
       const startX = e.clientX
       const startY = e.clientY
       const startW = insetSize.width
-      const startH = insetSize.height
+      const startPatternH = insetSize.patternHeight
       const bounds = workspaceRef.current?.getBoundingClientRect()
       const maxW = bounds
         ? Math.max(320, Math.min(Math.floor(bounds.width * 0.65), Math.floor(bounds.width - insetPos.x - 8)))
         : 760
-      const maxH = bounds
-        ? Math.max(360, Math.floor(bounds.height - insetPos.y - 8))
-        : 840
+      const maxPatternH = bounds
+        ? Math.max(160, Math.floor(bounds.height - insetPos.y - 160))
+        : 600
 
       const onMove = (ev: PointerEvent) => {
         const dx = ev.clientX - startX
         const dy = ev.clientY - startY
         setInsetSize({
           width: axis === 'y' ? startW : Math.min(maxW, Math.max(320, Math.round(startW + dx))),
-          height: axis === 'x' ? startH : Math.min(maxH, Math.max(360, Math.round(startH + dy))),
+          patternHeight:
+            axis === 'x'
+              ? startPatternH
+              : Math.min(maxPatternH, Math.max(140, Math.round(startPatternH + dy))),
         })
       }
 
@@ -189,7 +185,7 @@ export default function App() {
       targetEl.addEventListener('pointerup', onUp)
       targetEl.addEventListener('pointercancel', onUp)
     },
-    [insetPos.x, insetPos.y, insetSize.width, insetSize.height],
+    [insetPos.x, insetPos.y, insetSize.width, insetSize.patternHeight],
   )
 
   // Build Graphology instances once per preset change
@@ -752,12 +748,11 @@ export default function App() {
         <section
           id="pattern-inset"
           data-floating-panel
-          aria-label="Pattern, search parameters, matches, and target inspector"
+          aria-label="Pattern, target info, search parameters, and match navigator"
           style={{
             left: insetPos.x,
             top: insetPos.y,
             width: insetSize.width,
-            height: insetSize.height,
             maxHeight: 'calc(100% - 16px)',
           }}
           className="absolute z-20 flex flex-col overflow-hidden rounded-xl border border-slate-200/95 bg-white/95 shadow-md backdrop-blur-sm"
@@ -767,7 +762,7 @@ export default function App() {
             id="pattern-inset-header"
             title="Drag to move inspector panel"
             onPointerDown={startInsetDrag}
-            className="flex h-9 shrink-0 cursor-grab items-center justify-between border-b border-slate-200/80 bg-white px-2.5 select-none active:cursor-grabbing"
+            className="flex h-8 shrink-0 cursor-grab items-center justify-between border-b border-slate-200/80 bg-white px-2.5 select-none active:cursor-grabbing"
           >
             <div className="flex items-center gap-1">
               <GripVertical className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
@@ -775,34 +770,15 @@ export default function App() {
                 Pattern
               </h2>
             </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                id="btn-pattern-reset"
-                type="button"
-                onClick={() => patternPaneRef.current?.resetView()}
-                title="Reset pattern view"
-                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-              >
-                <Maximize2 className="h-3 w-3" />
-                Reset
-              </button>
-              <button
-                id="btn-pattern-relayout"
-                type="button"
-                onClick={() => patternPaneRef.current?.relayout()}
-                title="Recompute pattern layout"
-                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-              >
-                <RefreshCw className="h-3 w-3" />
-              </button>
-            </div>
           </div>
 
-          {/* Pattern Graph Canvas */}
-          <div className="relative min-h-[185px] flex-1 bg-white">
+          {/* Pattern Graph Canvas (fixed height so collapsing sections shrinks the inset instead) */}
+          <div
+            id="pattern-canvas-container"
+            style={{ height: insetSize.patternHeight }}
+            className="relative shrink-0 bg-white"
+          >
             <SigmaGraphPane
-              ref={patternPaneRef}
               graph={patternGraph}
               kind="pattern"
               undirected={controls.undirected}
@@ -814,8 +790,8 @@ export default function App() {
           </div>
 
           {/* Stacked Sections Below Pattern */}
-          <div className="max-h-[calc(100%-221px)] shrink-0 overflow-y-auto border-t border-slate-200/80">
-            {/* Collapsible Pattern Info Section */}
+          <div className="min-h-0 flex-1 overflow-y-auto border-t border-slate-200/80">
+            {/* 1. Collapsible Pattern Info Section */}
             <section
               id="pattern-info-panel"
               aria-label="Pattern information"
@@ -932,16 +908,309 @@ export default function App() {
               )}
             </section>
 
-            {/* Combined Search Parameters + Match Navigator Section */}
+            {/* 2. Collapsible Target Info Section */}
+            <section
+              id="target-info-panel"
+              aria-label="Target information"
+              className="border-t border-slate-200/80 bg-slate-50/60"
+            >
+              <button
+                id="btn-toggle-target-info"
+                type="button"
+                aria-expanded={targetInfoOpen}
+                onClick={() => setTargetInfoOpen((v) => !v)}
+                className="flex h-7 w-full items-center justify-between gap-2 px-3 text-left transition hover:bg-slate-100/70"
+              >
+                <span className="flex items-center gap-1.5">
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                      targetInfoOpen ? '' : '-rotate-90'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Target Info
+                  </span>
+                </span>
+                {!targetInfoOpen && (
+                  <span className="truncate font-mono text-[10.5px] text-slate-400 tabular-nums">
+                    {targetStats.numNodes}n · {targetStats.numEdges}e ·{' '}
+                    {targetStats.isUndirected ? 'Undirected' : 'Directed'}
+                  </span>
+                )}
+              </button>
+
+              {targetInfoOpen && (
+                <div className="border-t border-slate-100 px-3 py-1.5">
+                  <p className="text-[11px] leading-snug text-slate-600">{preset.description}</p>
+
+                  <dl className="mt-1.5 space-y-1 border-t border-slate-100 pt-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-400">Size</dt>
+                      <dd className="font-mono text-slate-700 tabular-nums">
+                        {targetStats.numNodes} nodes · {targetStats.numEdges} edges
+                      </dd>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-400">Type</dt>
+                      <dd className="flex items-center gap-1.5 text-slate-700">
+                        <span className="font-medium">
+                          {targetStats.isUndirected ? 'Undirected' : 'Directed'}
+                        </span>
+                        {targetStats.selfLoops > 0 && (
+                          <span className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+                            · {targetStats.selfLoops} loops
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-400">Density</dt>
+                      <dd
+                        title="Fraction of all possible simple edges present in the target graph"
+                        className="font-mono text-slate-700 tabular-nums"
+                      >
+                        {(targetStats.density * 100).toFixed(1)}%
+                      </dd>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-400">Degree</dt>
+                      <dd
+                        title={
+                          targetStats.isUndirected
+                            ? `Average degree ${targetStats.avgDegree.toFixed(2)}, range ${targetStats.minDegree}–${targetStats.maxDegree}`
+                            : `Average in/out-degree ${targetStats.avgDegree.toFixed(2)} · in: ${targetStats.minInDegree}–${targetStats.maxInDegree} · out: ${targetStats.minOutDegree}–${targetStats.maxOutDegree} · total: ${targetStats.minDegree}–${targetStats.maxDegree}`
+                        }
+                        className="font-mono text-slate-700 tabular-nums"
+                      >
+                        {targetStats.isUndirected
+                          ? `${targetStats.avgDegree.toFixed(1)} avg · ${targetStats.minDegree}–${targetStats.maxDegree}`
+                          : `${targetStats.avgDegree.toFixed(1)} in/out · ${targetStats.minDegree}–${targetStats.maxDegree} tot`}
+                      </dd>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-400">Components</dt>
+                      <dd
+                        title={
+                          targetStats.isUndirected
+                            ? 'Number of connected components'
+                            : 'Number of weakly connected components'
+                        }
+                        className="font-mono text-slate-700 tabular-nums"
+                      >
+                        {targetStats.components === 1
+                          ? '1 (connected)'
+                          : `${targetStats.components} components`}
+                      </dd>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-2 border-t border-slate-100 pt-1">
+                      <dt className="pt-0.5 text-slate-400 whitespace-nowrap">Node labels</dt>
+                      <dd className="flex flex-wrap items-center justify-end gap-1">
+                        {targetStats.nodeLabels.length > 1 ? (
+                          targetStats.nodeLabels.map((item) => (
+                            <span
+                              key={item.label}
+                              className="inline-flex items-center gap-1 rounded bg-slate-100/90 px-1.5 py-0.5 text-[10.5px] text-slate-700"
+                            >
+                              <ShapeIcon
+                                shape={shapeForNodeLabel(item.label)}
+                                className="h-2.5 w-2.5 text-slate-600"
+                              />
+                              <span>{item.name}</span>
+                              <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                                {item.count}
+                              </span>
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-slate-400">Unlabeled</span>
+                        )}
+                      </dd>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-2">
+                      <dt className="pt-0.5 text-slate-400 whitespace-nowrap">
+                        Edge labels
+                        {targetStats.edgeLabels.length > 1 && !controls.useEdgeLabels && (
+                          <span
+                            title="Edge labels exist in this graph, but Edge Labels matching is currently off"
+                            className="ml-1 text-[10px] text-slate-400/80"
+                          >
+                            (off)
+                          </span>
+                        )}
+                      </dt>
+                      <dd className="flex flex-wrap items-center justify-end gap-1">
+                        {targetStats.edgeLabels.length > 1 ? (
+                          targetStats.edgeLabels.map((item) => (
+                            <span
+                              key={item.label}
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] ${
+                                controls.useEdgeLabels
+                                  ? 'bg-blue-50/90 text-blue-800 ring-1 ring-inset ring-blue-200/70'
+                                  : 'bg-slate-100/80 text-slate-500'
+                              }`}
+                            >
+                              <span>{item.name}</span>
+                              <span
+                                className={`text-[10px] tabular-nums ${
+                                  controls.useEdgeLabels ? 'text-blue-500' : 'text-slate-400'
+                                }`}
+                              >
+                                {item.count}
+                              </span>
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-slate-400">Unlabeled</span>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              )}
+            </section>
+
+            {/* 3. Separate Collapsible Search Parameters Section */}
+            <section
+              id="search-parameters-panel"
+              aria-label="Search parameters"
+              className="border-t border-slate-200/80 bg-slate-50/50"
+            >
+              <button
+                id="btn-toggle-search-params"
+                type="button"
+                aria-expanded={searchParamsOpen}
+                onClick={() => setSearchParamsOpen((v) => !v)}
+                className="flex h-7 w-full items-center justify-between gap-2 px-3 text-left transition hover:bg-slate-100/70"
+              >
+                <span className="flex items-center gap-1.5">
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                      searchParamsOpen ? '' : '-rotate-90'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Search Parameters
+                  </span>
+                </span>
+                {!searchParamsOpen && (
+                  <span className="truncate font-mono text-[10.5px] text-slate-400">
+                    {[
+                      controls.induced ? 'Exact' : 'Extra edges',
+                      controls.useEdgeLabels ? 'Edge labels' : null,
+                      controls.allowSelfLoops ? 'Self-loops' : null,
+                      controls.undirected ? 'Undirected' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
+              </button>
+
+              {searchParamsOpen && (
+                <div
+                  id="search-parameters-row"
+                  className="flex flex-col gap-1 border-t border-slate-100 px-3 py-1.5"
+                >
+                  <div
+                    role="group"
+                    aria-label="Edge matching rule"
+                    className="grid h-6.5 w-full grid-cols-2 items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px]"
+                  >
+                    <button
+                      id="btn-mode-induced"
+                      type="button"
+                      title="Exact (induced subgraph): matched target nodes cannot have extra edges between them that are absent in the pattern"
+                      onClick={() => setControls((c) => ({ ...c, induced: true }))}
+                      className={`h-full rounded px-2 font-medium transition whitespace-nowrap ${
+                        controls.induced
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Exact Edges
+                    </button>
+                    <button
+                      id="btn-mode-mono"
+                      type="button"
+                      title="Allow extra edges (monomorphism): matched target nodes may have additional edges beyond the pattern"
+                      onClick={() => setControls((c) => ({ ...c, induced: false }))}
+                      className={`h-full rounded px-2 font-medium transition whitespace-nowrap ${
+                        !controls.induced
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Allow Extra Edges
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      id="btn-toggle-edge-labels"
+                      type="button"
+                      title="Require edge labels to match between pattern and target"
+                      onClick={() => setControls((c) => ({ ...c, useEdgeLabels: !c.useEdgeLabels }))}
+                      className={`inline-flex h-6.5 items-center justify-center rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
+                        controls.useEdgeLabels
+                          ? 'border-blue-200 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Edge Labels
+                    </button>
+
+                    <button
+                      id="btn-toggle-self-loops"
+                      type="button"
+                      title="Include edges that connect a node to itself"
+                      onClick={() =>
+                        setControls((c) => ({ ...c, allowSelfLoops: !c.allowSelfLoops }))
+                      }
+                      className={`inline-flex h-6.5 items-center justify-center rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
+                        controls.allowSelfLoops
+                          ? 'border-blue-200 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Self-Loops
+                    </button>
+
+                    <button
+                      id="btn-toggle-undirected"
+                      type="button"
+                      title="Ignore arrow directions when matching edges"
+                      onClick={() => setControls((c) => ({ ...c, undirected: !c.undirected }))}
+                      className={`inline-flex h-6.5 items-center justify-center rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
+                        controls.undirected
+                          ? 'border-blue-200 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Undirected
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* 4. Match Navigator at Bottom */}
             <section
               id="match-navigator-dock"
-              aria-label="Search parameters and match navigator"
+              aria-label="Match navigator"
               className="border-t border-slate-200/80 bg-white"
             >
-              {/* Section Header with Timing & Steps */}
+              {/* Header with Timing & Steps */}
               <div className="flex h-7 items-center justify-between gap-2 border-b border-slate-100 px-3">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Search &amp; Matches
+                  Matches
                 </h3>
                 {solving ? (
                   <span className="font-mono text-[10.5px] text-slate-400">Searching…</span>
@@ -960,93 +1229,10 @@ export default function App() {
                 ) : null}
               </div>
 
-              {/* Search Parameters Controls */}
-              <div
-                id="search-parameters-row"
-                className="flex flex-col gap-1 border-b border-slate-100 bg-slate-50/60 px-3 py-1.5"
-              >
-                <div
-                  role="group"
-                  aria-label="Edge matching rule"
-                  className="grid h-6.5 w-full grid-cols-2 items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px]"
-                >
-                  <button
-                    id="btn-mode-induced"
-                    type="button"
-                    title="Exact (induced subgraph): matched target nodes cannot have extra edges between them that are absent in the pattern"
-                    onClick={() => setControls((c) => ({ ...c, induced: true }))}
-                    className={`h-full rounded px-2 font-medium transition whitespace-nowrap ${
-                      controls.induced
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Exact Edges
-                  </button>
-                  <button
-                    id="btn-mode-mono"
-                    type="button"
-                    title="Allow extra edges (monomorphism): matched target nodes may have additional edges beyond the pattern"
-                    onClick={() => setControls((c) => ({ ...c, induced: false }))}
-                    className={`h-full rounded px-2 font-medium transition whitespace-nowrap ${
-                      !controls.induced
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Allow Extra Edges
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    id="btn-toggle-edge-labels"
-                    type="button"
-                    title="Require edge labels to match between pattern and target"
-                    onClick={() => setControls((c) => ({ ...c, useEdgeLabels: !c.useEdgeLabels }))}
-                    className={`inline-flex h-6.5 items-center justify-center rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
-                      controls.useEdgeLabels
-                        ? 'border-blue-200 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Edge Labels
-                  </button>
-
-                  <button
-                    id="btn-toggle-self-loops"
-                    type="button"
-                    title="Include edges that connect a node to itself"
-                    onClick={() => setControls((c) => ({ ...c, allowSelfLoops: !c.allowSelfLoops }))}
-                    className={`inline-flex h-6.5 items-center justify-center rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
-                      controls.allowSelfLoops
-                        ? 'border-blue-200 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Self-Loops
-                  </button>
-
-                  <button
-                    id="btn-toggle-undirected"
-                    type="button"
-                    title="Ignore arrow directions when matching edges"
-                    onClick={() => setControls((c) => ({ ...c, undirected: !c.undirected }))}
-                    className={`inline-flex h-6.5 items-center justify-center rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
-                      controls.undirected
-                        ? 'border-blue-200 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Undirected
-                  </button>
-                </div>
-              </div>
-
               {/* Match Counts Summary Row */}
               {result && !solving && (
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-1 text-[11px]">
-                  <span className="text-slate-400">Matches</span>
+                  <span className="text-slate-400">Found</span>
                   <div className="flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap">
                     <span id="search-matches-count" className="font-medium text-slate-800">
                       {result.count === 0
@@ -1115,7 +1301,7 @@ export default function App() {
                   </div>
 
                   {/* Integrated Mapping Row */}
-                  <div className="flex w-full flex-wrap items-center gap-1.5 border-t border-slate-100 px-3 py-1.5">
+                  <div className="flex w-full flex-wrap items-center gap-1.5 border-t border-slate-100 px-3 pt-1.5 pb-2.5 pr-5">
                     {activeSolution && !showAllMatches ? (
                       equivClasses.map((group) => {
                         const repId = group[0]
@@ -1178,207 +1364,8 @@ export default function App() {
                   </div>
                 </>
               ) : (
-                <div className="flex w-full items-center justify-center px-3 py-2 text-xs font-medium text-slate-500">
+                <div className="flex w-full items-center justify-center px-3 pt-2 pb-3 text-xs font-medium text-slate-500">
                   <span>{solving ? 'Searching…' : 'No matches found under current rules'}</span>
-                </div>
-              )}
-            </section>
-
-            {/* Collapsible Target Info Section + Target View Controls */}
-            <section
-              id="target-info-panel"
-              aria-label="Target information"
-              className="border-t border-slate-200/80 bg-slate-50/60"
-            >
-              <div className="flex h-7 items-center justify-between gap-2 px-3">
-                <button
-                  id="btn-toggle-target-info"
-                  type="button"
-                  aria-expanded={targetInfoOpen}
-                  onClick={() => setTargetInfoOpen((v) => !v)}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left transition hover:text-slate-800"
-                >
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
-                      targetInfoOpen ? '' : '-rotate-90'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    Target Info
-                  </span>
-                  {!targetInfoOpen && (
-                    <span className="truncate font-mono text-[10.5px] text-slate-400 tabular-nums">
-                      · {targetStats.numNodes}n · {targetStats.numEdges}e
-                    </span>
-                  )}
-                </button>
-
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <button
-                    id="btn-target-focus"
-                    type="button"
-                    disabled={solutions.length === 0}
-                    onClick={focusActiveMatch}
-                    title="Zoom to active match (F)"
-                    className="inline-flex h-5.5 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-40"
-                  >
-                    <Crosshair className="h-3 w-3" />
-                    Focus
-                  </button>
-                  <button
-                    id="btn-target-reset"
-                    type="button"
-                    onClick={() => targetPaneRef.current?.resetView()}
-                    title="Reset target view"
-                    className="inline-flex h-5.5 items-center rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800"
-                  >
-                    <Maximize2 className="h-3 w-3" />
-                  </button>
-                  <button
-                    id="btn-target-relayout"
-                    type="button"
-                    onClick={() => targetPaneRef.current?.relayout()}
-                    title="Recompute target layout"
-                    className="inline-flex h-5.5 items-center rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                  </button>
-                </div>
-              </div>
-
-              {targetInfoOpen && (
-                <div className="border-t border-slate-100 px-3 pt-1.5 pb-3 pr-4">
-                  <p className="text-[11px] leading-snug text-slate-600">{preset.description}</p>
-
-                  <dl className="mt-1.5 space-y-1 border-t border-slate-100 pt-1.5 text-[11px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-slate-400">Size</dt>
-                      <dd className="font-mono text-slate-700 tabular-nums">
-                        {targetStats.numNodes} nodes · {targetStats.numEdges} edges
-                      </dd>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-slate-400">Type</dt>
-                      <dd className="flex items-center gap-1.5 text-slate-700">
-                        <span className="font-medium">
-                          {targetStats.isUndirected ? 'Undirected' : 'Directed'}
-                        </span>
-                        {targetStats.selfLoops > 0 && (
-                          <span className="font-mono text-[10.5px] text-slate-500 tabular-nums">
-                            · {targetStats.selfLoops} loops
-                          </span>
-                        )}
-                      </dd>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-slate-400">Density</dt>
-                      <dd
-                        title="Fraction of all possible simple edges present in the target graph"
-                        className="font-mono text-slate-700 tabular-nums"
-                      >
-                        {(targetStats.density * 100).toFixed(1)}%
-                      </dd>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-slate-400">Degree</dt>
-                      <dd
-                        title={
-                          targetStats.isUndirected
-                            ? `Average degree ${targetStats.avgDegree.toFixed(2)}, range ${targetStats.minDegree}–${targetStats.maxDegree}`
-                            : `Average in/out-degree ${targetStats.avgDegree.toFixed(2)} · in: ${targetStats.minInDegree}–${targetStats.maxInDegree} · out: ${targetStats.minOutDegree}–${targetStats.maxOutDegree} · total: ${targetStats.minDegree}–${targetStats.maxDegree}`
-                        }
-                        className="font-mono text-slate-700 tabular-nums"
-                      >
-                        {targetStats.isUndirected
-                          ? `${targetStats.avgDegree.toFixed(1)} avg · ${targetStats.minDegree}–${targetStats.maxDegree}`
-                          : `${targetStats.avgDegree.toFixed(1)} in/out · ${targetStats.minDegree}–${targetStats.maxDegree} tot`}
-                      </dd>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-slate-400">Components</dt>
-                      <dd
-                        title={
-                          targetStats.isUndirected
-                            ? 'Number of connected components'
-                            : 'Number of weakly connected components'
-                        }
-                        className="font-mono text-slate-700 tabular-nums"
-                      >
-                        {targetStats.components === 1
-                          ? '1 (connected)'
-                          : `${targetStats.components} components`}
-                      </dd>
-                    </div>
-
-                    <div className="flex items-start justify-between gap-2 border-t border-slate-100 pt-1.5">
-                      <dt className="pt-0.5 text-slate-400 whitespace-nowrap">Node labels</dt>
-                      <dd className="flex flex-wrap items-center justify-end gap-1">
-                        {targetStats.nodeLabels.length > 1 ? (
-                          targetStats.nodeLabels.map((item) => (
-                            <span
-                              key={item.label}
-                              className="inline-flex items-center gap-1 rounded bg-slate-100/90 px-1.5 py-0.5 text-[10.5px] text-slate-700"
-                            >
-                              <ShapeIcon
-                                shape={shapeForNodeLabel(item.label)}
-                                className="h-2.5 w-2.5 text-slate-600"
-                              />
-                              <span>{item.name}</span>
-                              <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-                                {item.count}
-                              </span>
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-slate-400">Unlabeled</span>
-                        )}
-                      </dd>
-                    </div>
-
-                    <div className="flex items-start justify-between gap-2">
-                      <dt className="pt-0.5 text-slate-400 whitespace-nowrap">
-                        Edge labels
-                        {targetStats.edgeLabels.length > 1 && !controls.useEdgeLabels && (
-                          <span
-                            title="Edge labels exist in this graph, but Edge Labels matching is currently off"
-                            className="ml-1 text-[10px] text-slate-400/80"
-                          >
-                            (off)
-                          </span>
-                        )}
-                      </dt>
-                      <dd className="flex flex-wrap items-center justify-end gap-1">
-                        {targetStats.edgeLabels.length > 1 ? (
-                          targetStats.edgeLabels.map((item) => (
-                            <span
-                              key={item.label}
-                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] ${
-                                controls.useEdgeLabels
-                                  ? 'bg-blue-50/90 text-blue-800 ring-1 ring-inset ring-blue-200/70'
-                                  : 'bg-slate-100/80 text-slate-500'
-                              }`}
-                            >
-                              <span>{item.name}</span>
-                              <span
-                                className={`text-[10px] tabular-nums ${
-                                  controls.useEdgeLabels ? 'text-blue-500' : 'text-slate-400'
-                                }`}
-                              >
-                                {item.count}
-                              </span>
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-slate-400">Unlabeled</span>
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
                 </div>
               )}
             </section>
@@ -1396,14 +1383,14 @@ export default function App() {
           <div
             role="separator"
             aria-orientation="horizontal"
-            aria-label="Resize inspector height"
+            aria-label="Resize pattern viewer height"
             onPointerDown={startInsetResize('y')}
             className="absolute right-3 bottom-0 left-0 h-1.5 cursor-ns-resize transition hover:bg-blue-400/30"
           />
           {/* Bottom-right corner resize grip */}
           <div
             id="pattern-inset-resize-handle"
-            title="Drag to resize inspector panel"
+            title="Drag to resize inspector width and pattern viewer height"
             onPointerDown={startInsetResize('both')}
             className="absolute right-0 bottom-0 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-1 text-slate-400 transition hover:text-slate-700"
           >

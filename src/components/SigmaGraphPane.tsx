@@ -11,7 +11,6 @@ import {
   sdfTriangle,
 } from 'sigma/rendering'
 import type { AppGraph, GraphEdgeAttrs, GraphNodeAttrs } from '../lib/layout'
-import { applyForceLayout } from '../lib/layout'
 import { edgeBaseColor } from '../lib/palette'
 
 export type VisualRole = 'normal' | 'matched' | 'signal' | 'dimmed'
@@ -28,9 +27,7 @@ export interface EdgeVisualOverlay {
 }
 
 export interface SigmaPaneHandle {
-  resetView: () => void
   focusNodes: (nodeIds: number[]) => void
-  relayout: () => void
 }
 
 interface CustomNodeState {
@@ -83,7 +80,6 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
       CustomEdgeState,
       CustomGraphState
     > | null>(null)
-    const relayoutCountRef = useRef(1)
     const [webglError, setWebglError] = useState<string | null>(null)
 
     const onHoverRef = useRef(onHoverNode)
@@ -96,9 +92,6 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
     useImperativeHandle(
       ref,
       () => ({
-        resetView() {
-          sigmaRef.current?.getCamera().reset({ duration: 240 })
-        },
         focusNodes(nodeIds: number[]) {
           const sigma = sigmaRef.current
           if (!sigma || nodeIds.length === 0) return
@@ -127,14 +120,6 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
           const span = Math.max(maxX - minX, maxY - minY, 0.22)
           const ratio = Math.min(1.05, Math.max(0.28, span * 1.85))
           sigma.getCamera().animate({ x: cx, y: cy, ratio }, { duration: 300 })
-        },
-        relayout() {
-          const sigma = sigmaRef.current
-          if (!sigma) return
-          relayoutCountRef.current += 1
-          applyForceLayout(graph, 7919 * relayoutCountRef.current + graph.order)
-          sigma.refresh()
-          sigma.getCamera().reset({ duration: 280 })
         },
       }),
       [graph],
@@ -198,6 +183,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
             useEdgeLabels,
           },
           settings: {
+            autoRescale: 'once',
             itemSizesReference: 'screen',
             stagePadding: kind === 'pattern' ? 56 : 56,
             enableNodeDrag: true,
