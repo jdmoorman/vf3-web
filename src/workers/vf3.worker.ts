@@ -4,15 +4,25 @@ import type { WorkerRequest, WorkerResponse } from '../types/graph'
 
 let modulePromise: Promise<VF3WasmModule> | null = null
 
+function joinUrl(base: string, path: string): string {
+  try {
+    return new URL(path, base).href
+  } catch {
+    const cleanBase = base.endsWith('/') ? base : `${base}/`
+    const cleanPath = path.startsWith('/') ? path.slice(1) : path
+    return `${cleanBase}${cleanPath}`
+  }
+}
+
 async function getVF3Module(wasmBaseUrl: string): Promise<VF3WasmModule> {
   if (!modulePromise) {
     modulePromise = (async () => {
-      const scriptUrl = new URL('vf3.mjs', wasmBaseUrl).href
+      const scriptUrl = joinUrl(wasmBaseUrl, 'vf3.mjs')
       const imported = (await import(/* @vite-ignore */ scriptUrl)) as {
         default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
       }
       return imported.default({
-        locateFile: (path: string) => new URL(path, wasmBaseUrl).href,
+        locateFile: (path: string) => joinUrl(wasmBaseUrl, path),
       })
     })()
   }

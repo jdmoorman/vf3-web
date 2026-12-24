@@ -1,8 +1,40 @@
 import type { GraphInput, SolveOptions, SolveResult, VF3WasmModule } from '../types/vf3'
 import type { WorkerRequest, WorkerResponse } from '../types/graph'
 
+function tryResolveHttpUrl(rel: string, base: string | null | undefined): string | null {
+  if (!base || !/^https?:\/\//i.test(base)) return null
+  try {
+    return new URL(rel, base).href
+  } catch {
+    return null
+  }
+}
+
+function joinUrl(base: string, path: string): string {
+  try {
+    return new URL(path, base).href
+  } catch {
+    const cleanBase = base.endsWith('/') ? base : `${base}/`
+    const cleanPath = path.startsWith('/') ? path.slice(1) : path
+    return `${cleanBase}${cleanPath}`
+  }
+}
+
 function resolveWasmBaseUrl(): string {
-  return new URL('./wasm/', window.location.href).href
+  const fromDoc = tryResolveHttpUrl('./wasm/', typeof document !== 'undefined' ? document.baseURI : null)
+  if (fromDoc) return fromDoc
+
+  const fromLoc = tryResolveHttpUrl('./wasm/', typeof window !== 'undefined' ? window.location.href : null)
+  if (fromLoc) return fromLoc
+
+  const metaUrl = typeof import.meta !== 'undefined' ? import.meta.url : null
+  if (metaUrl && /^https?:\/\//i.test(metaUrl)) {
+    const rel = metaUrl.includes('/src/') ? '../../wasm/' : '../wasm/'
+    const fromMeta = tryResolveHttpUrl(rel, metaUrl)
+    if (fromMeta) return fromMeta
+  }
+
+  return './wasm/'
 }
 
 export class VF3WorkerClient {
@@ -29,12 +61,12 @@ export class VF3WorkerClient {
     if (!this.fallbackModulePromise) {
       const baseUrl = this.wasmBaseUrl
       this.fallbackModulePromise = (async () => {
-        const scriptUrl = new URL('vf3.mjs', baseUrl).href
+        const scriptUrl = joinUrl(baseUrl, 'vf3.mjs')
         const imported = (await import(/* @vite-ignore */ scriptUrl)) as {
           default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
         }
         const mod = await imported.default({
-          locateFile: (path: string) => new URL(path, baseUrl).href,
+          locateFile: (path: string) => joinUrl(baseUrl, path),
         })
         this.onReadyCb?.()
         return mod
