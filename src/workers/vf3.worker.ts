@@ -14,7 +14,10 @@ async function loadViaFetchBlob(mjsUrl: string, wasmUrl: string): Promise<VF3Was
     const imported = (await import(/* @vite-ignore */ blobUrl)) as {
       default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
     }
-    return await imported.default({ wasmBinary: new Uint8Array(wasmBuf) })
+    return await imported.default({
+      wasmBinary: new Uint8Array(wasmBuf),
+      locateFile: (p: string) => p,
+    })
   } finally {
     URL.revokeObjectURL(blobUrl)
   }
