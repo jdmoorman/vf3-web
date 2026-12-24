@@ -18,9 +18,14 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle paper-dot canvas texture for graph viewports */
+/* Subtle paper-dot canvas texture that pans & zooms with the Sigma camera */
 .graph-surface {
   background-color: #ffffff;
-  background-image: radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-image: radial-gradient(
+    circle,
+    rgba(148, 163, 184, 0.28) var(--grid-dot, 1px),
+    transparent calc(var(--grid-dot, 1px) + 0.35px)
+  );
+  background-size: var(--grid-step, 22px) var(--grid-step, 22px);
+  background-position: var(--grid-x, 0px) var(--grid-y, 0px);
 }

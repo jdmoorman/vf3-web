@@ -314,6 +314,40 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
 
       sigmaRef.current = instance
 
+      const BASE_GRID_PX = 22
+      let worldPitch: number | null = null
+      let lastBgKey = ''
+
+      const syncBackground = () => {
+        if (!instance || !container) return
+        const origin = instance.framedGraphToViewport({ x: 0.5, y: 0.5 })
+        if (worldPitch === null) {
+          const ref = instance.framedGraphToViewport({ x: 1.5, y: 0.5 })
+          const pxPerUnit = Math.hypot(ref.x - origin.x, ref.y - origin.y)
+          if (!Number.isFinite(pxPerUnit) || pxPerUnit <= 0) return
+          worldPitch = BASE_GRID_PX / pxPerUnit
+        }
+
+        const unitX = instance.framedGraphToViewport({ x: 0.5 + worldPitch, y: 0.5 })
+        const stepPx = Math.hypot(unitX.x - origin.x, unitX.y - origin.y)
+        if (!Number.isFinite(stepPx) || stepPx < 2) return
+
+        const bgX = (((origin.x - stepPx / 2) % stepPx) + stepPx) % stepPx
+        const bgY = (((origin.y - stepPx / 2) % stepPx) + stepPx) % stepPx
+        const dotRadius = Math.min(2.2, Math.max(0.7, stepPx / BASE_GRID_PX))
+        const key = `${stepPx.toFixed(2)}|${bgX.toFixed(2)}|${bgY.toFixed(2)}|${dotRadius.toFixed(2)}`
+        if (key === lastBgKey) return
+        lastBgKey = key
+
+        container.style.setProperty('--grid-step', `${stepPx.toFixed(2)}px`)
+        container.style.setProperty('--grid-x', `${bgX.toFixed(2)}px`)
+        container.style.setProperty('--grid-y', `${bgY.toFixed(2)}px`)
+        container.style.setProperty('--grid-dot', `${dotRadius.toFixed(2)}px`)
+      }
+
+      instance.on('afterRender', syncBackground)
+      syncBackground()
+
       instance.on('enterNode', ({ node }) => {
         onHoverRef.current?.(Number(node))
       })
