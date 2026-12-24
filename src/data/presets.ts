@@ -1,5 +1,153 @@
 import type { EdgeSpec, NodeSpec, PresetScenario } from '../types/graph'
 
+function makeKarateClubPreset(): PresetScenario {
+  const nodeLabelNames: Record<number, string> = {
+    0: 'Mr. Hi',
+    1: 'Officer',
+  }
+  const edgeLabelNames: Record<number, string> = {
+    1: 'weak',
+    2: 'strong',
+  }
+
+  // Pattern: 4-node cross-faction kite motif bridging Mr. Hi's faction and the Officer's faction
+  // 0 (Mr. Hi) --strong-- 1 (Mr. Hi), 0 --weak-- 2 (Officer), 1 --strong-- 2 (Officer), 2 --strong-- 3 (Officer)
+  const patternNodes: NodeSpec[] = [
+    { id: 0, label: 0, name: 'H₁', x: -1.25, y: 0.85 },
+    { id: 1, label: 0, name: 'H₂', x: -1.25, y: -0.85 },
+    { id: 2, label: 1, name: 'O₁', x: 0.15, y: 0.0 },
+    { id: 3, label: 1, name: 'O₂', x: 1.45, y: 0.0 },
+  ]
+  const patternEdges: EdgeSpec[] = [
+    { src: 0, dst: 1, label: 2 },
+    { src: 0, dst: 2, label: 1 },
+    { src: 1, dst: 2, label: 2 },
+    { src: 2, dst: 3, label: 2 },
+  ]
+
+  // Canonical Zachary's Karate Club (1977): 34 members, 78 undirected ties
+  // Faction labels: 0 = Mr. Hi (17 members), 1 = Officer (17 members)
+  const factionLabels = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0,
+    0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  ]
+  const targetNodes: NodeSpec[] = factionLabels.map((label, id) => ({
+    id,
+    label,
+    name: id === 0 ? 'Mr. Hi' : id === 33 ? 'Officer' : `M${id}`,
+  }))
+
+  // Edge labels bucket Zachary's 1977 interaction weights: 1 = weak (1-2), 2 = strong (3-7)
+  const targetEdges: EdgeSpec[] = [
+    { src: 0, dst: 1, label: 2 },
+    { src: 0, dst: 2, label: 2 },
+    { src: 0, dst: 3, label: 2 },
+    { src: 0, dst: 4, label: 2 },
+    { src: 0, dst: 5, label: 2 },
+    { src: 0, dst: 6, label: 2 },
+    { src: 0, dst: 7, label: 1 },
+    { src: 0, dst: 8, label: 1 },
+    { src: 0, dst: 10, label: 1 },
+    { src: 0, dst: 11, label: 2 },
+    { src: 0, dst: 12, label: 1 },
+    { src: 0, dst: 13, label: 2 },
+    { src: 0, dst: 17, label: 1 },
+    { src: 0, dst: 19, label: 1 },
+    { src: 0, dst: 21, label: 1 },
+    { src: 0, dst: 31, label: 1 },
+    { src: 1, dst: 2, label: 2 },
+    { src: 1, dst: 3, label: 2 },
+    { src: 1, dst: 7, label: 2 },
+    { src: 1, dst: 13, label: 2 },
+    { src: 1, dst: 17, label: 1 },
+    { src: 1, dst: 19, label: 1 },
+    { src: 1, dst: 21, label: 1 },
+    { src: 1, dst: 30, label: 1 },
+    { src: 2, dst: 3, label: 2 },
+    { src: 2, dst: 7, label: 2 },
+    { src: 2, dst: 8, label: 2 },
+    { src: 2, dst: 9, label: 1 },
+    { src: 2, dst: 13, label: 2 },
+    { src: 2, dst: 27, label: 1 },
+    { src: 2, dst: 28, label: 1 },
+    { src: 2, dst: 32, label: 1 },
+    { src: 3, dst: 7, label: 2 },
+    { src: 3, dst: 12, label: 2 },
+    { src: 3, dst: 13, label: 2 },
+    { src: 4, dst: 6, label: 1 },
+    { src: 4, dst: 10, label: 2 },
+    { src: 5, dst: 6, label: 2 },
+    { src: 5, dst: 10, label: 2 },
+    { src: 5, dst: 16, label: 2 },
+    { src: 6, dst: 16, label: 2 },
+    { src: 8, dst: 30, label: 2 },
+    { src: 8, dst: 32, label: 2 },
+    { src: 8, dst: 33, label: 2 },
+    { src: 9, dst: 33, label: 1 },
+    { src: 13, dst: 33, label: 2 },
+    { src: 14, dst: 32, label: 2 },
+    { src: 14, dst: 33, label: 1 },
+    { src: 15, dst: 32, label: 2 },
+    { src: 15, dst: 33, label: 2 },
+    { src: 18, dst: 32, label: 1 },
+    { src: 18, dst: 33, label: 1 },
+    { src: 19, dst: 33, label: 1 },
+    { src: 20, dst: 32, label: 2 },
+    { src: 20, dst: 33, label: 1 },
+    { src: 22, dst: 32, label: 1 },
+    { src: 22, dst: 33, label: 2 },
+    { src: 23, dst: 25, label: 2 },
+    { src: 23, dst: 27, label: 2 },
+    { src: 23, dst: 29, label: 2 },
+    { src: 23, dst: 32, label: 2 },
+    { src: 23, dst: 33, label: 2 },
+    { src: 24, dst: 25, label: 1 },
+    { src: 24, dst: 27, label: 2 },
+    { src: 24, dst: 31, label: 1 },
+    { src: 25, dst: 31, label: 2 },
+    { src: 26, dst: 29, label: 2 },
+    { src: 26, dst: 33, label: 1 },
+    { src: 27, dst: 33, label: 2 },
+    { src: 28, dst: 31, label: 1 },
+    { src: 28, dst: 33, label: 1 },
+    { src: 29, dst: 32, label: 2 },
+    { src: 29, dst: 33, label: 1 },
+    { src: 30, dst: 32, label: 2 },
+    { src: 30, dst: 33, label: 2 },
+    { src: 31, dst: 32, label: 2 },
+    { src: 31, dst: 33, label: 2 },
+    { src: 32, dst: 33, label: 2 },
+  ]
+
+  return {
+    id: 'karate-club',
+    name: "Zachary's Karate Club",
+    tagline: '34 nodes · 78 edges · Mr. Hi vs. Officer factions',
+    description:
+      'Classic 1977 karate club split network (Mr. Hi vs. Officer factions). Cross-faction kite motif with optional tie-strength edge labels.',
+    defaultOptions: {
+      algorithm: 'vf3l',
+      induced: true,
+      undirected: true,
+      useEdgeLabels: false,
+      allowSelfLoops: false,
+      symmetryBreaking: true,
+    },
+    pattern: {
+      nodes: patternNodes,
+      edges: patternEdges,
+      nodeLabelNames,
+      edgeLabelNames,
+    },
+    target: {
+      nodes: targetNodes,
+      edges: targetEdges,
+      nodeLabelNames,
+      edgeLabelNames,
+    },
+  }
+}
+
 function makeFeedForwardPreset(): PresetScenario {
   const nodeLabelNames: Record<number, string> = {
     0: 'Sensor',
@@ -356,6 +504,7 @@ function makeStateMachinePreset(): PresetScenario {
 }
 
 export const PRESETS: PresetScenario[] = [
+  makeKarateClubPreset(),
   makeFeedForwardPreset(),
   makeSymmetricDiamondPreset(),
   makeStateMachinePreset(),
