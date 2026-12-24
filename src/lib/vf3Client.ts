@@ -117,39 +117,53 @@ async function fetchBinary(url: string, fallbackRelative: string): Promise<Array
   return await res.arrayBuffer()
 }
 
-async function loadMainThreadRuntime(urls: WasmAssetUrls): Promise<LoadedRuntime> {
-  // 1. Try native WebAssembly first
+function isWasmAllowed(): boolean {
   try {
-    try {
-      const imported = (await import(/* @vite-ignore */ urls.mjsUrl)) as {
-        default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
-      }
-      const vf3 = await imported.default({ locateFile: () => urls.wasmUrl })
-      return { vf3, runtime: 'wasm' }
-    } catch {
-      const [createMod, wasmBuf] = await Promise.all([
-        importViaFetchBlob(urls.mjsUrl, './wasm/vf3.mjs'),
-        fetchBinary(urls.wasmUrl, './wasm/vf3.wasm'),
-      ])
-      const vf3 = await createMod({
-        wasmBinary: new Uint8Array(wasmBuf),
-        locateFile: (p: string) => p,
-      })
-      return { vf3, runtime: 'wasm' }
-    }
+    if (typeof WebAssembly !== 'object' || typeof WebAssembly.Module !== 'function') return false
+    new WebAssembly.Module(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]))
+    return true
   } catch {
-    // 2. Fall back to pure-JS WASM2JS build when WebAssembly.instantiate is blocked by strict CSP
+    return false
+  }
+}
+
+async function loadMainThreadRuntime(urls: WasmAssetUrls): Promise<LoadedRuntime> {
+  // 1. Try native WebAssembly only if host CSP allows WASM compilation
+  if (isWasmAllowed()) {
     try {
-      const imported = (await import(/* @vite-ignore */ urls.jsFallbackUrl)) as {
-        default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+      try {
+        const imported = (await import(/* @vite-ignore */ urls.mjsUrl)) as {
+          default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+        }
+        const vf3 = await imported.default({ locateFile: () => urls.wasmUrl })
+        return { vf3, runtime: 'wasm' }
+      } catch {
+        const [createMod, wasmBuf] = await Promise.all([
+          importViaFetchBlob(urls.mjsUrl, './wasm/vf3.mjs'),
+          fetchBinary(urls.wasmUrl, './wasm/vf3.wasm'),
+        ])
+        const vf3 = await createMod({
+          wasmBinary: new Uint8Array(wasmBuf),
+          locateFile: (p: string) => p,
+        })
+        return { vf3, runtime: 'wasm' }
       }
-      const vf3 = await imported.default({ locateFile: (p: string) => p })
-      return { vf3, runtime: 'js' }
     } catch {
-      const createMod = await importViaFetchBlob(urls.jsFallbackUrl, './wasm/vf3_js.mjs')
-      const vf3 = await createMod({ locateFile: (p: string) => p })
-      return { vf3, runtime: 'js' }
+      // Fall through to pure-JS build
     }
+  }
+
+  // 2. Pure-JS WASM2JS build when WebAssembly.instantiate is blocked by strict CSP
+  try {
+    const imported = (await import(/* @vite-ignore */ urls.jsFallbackUrl)) as {
+      default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+    }
+    const vf3 = await imported.default({ locateFile: (p: string) => p })
+    return { vf3, runtime: 'js' }
+  } catch {
+    const createMod = await importViaFetchBlob(urls.jsFallbackUrl, './wasm/vf3_js.mjs')
+    const vf3 = await createMod({ locateFile: (p: string) => p })
+    return { vf3, runtime: 'js' }
   }
 }
 

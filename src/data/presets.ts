@@ -267,7 +267,7 @@ function makeFeedForwardPreset(): PresetScenario {
     name: 'Attributed Feed-Forward Network',
     tagline: '28 nodes · 49 edges · 3 node classes · 3 edge types',
     description:
-      'Dual-pathway signaling motif with clean induced matches, chorded monomorphism-only matches, and a label-mismatched decoy.',
+      'Signaling motif with exact matches, extra-edge matches (toggle "Allow Extra Edges"), and a mismatched edge-label decoy.',
     defaultOptions: {
       induced: true,
       undirected: false,
@@ -355,9 +355,9 @@ function makeSymmetricDiamondPreset(): PresetScenario {
   return {
     id: 'symmetric-diamond',
     name: 'Symmetric Diamond Communities',
-    tagline: '36 nodes · 62 edges · |Aut(G₁)| = 2',
+    tagline: '36 nodes · 62 edges · 2 symmetries',
     description:
-      'Unlabeled community network with a symmetric diamond motif (|Aut(G₁)| = 2, canonical unique embeddings only).',
+      'Unlabeled community network with a symmetric diamond motif (swapping u1 and u2 gives the same pattern; duplicate matches are hidden automatically).',
     defaultOptions: {
       induced: true,
       undirected: false,

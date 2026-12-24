@@ -76,12 +76,12 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ExtendedSolveResult | null>(null)
   const [matchIndex, setMatchIndex] = useState(0)
-  const [showAllSignal, setShowAllSignal] = useState(false)
+  const [showAllMatches, setShowAllMatches] = useState(false)
 
   // Cross-pane hover state
   const [hoveredPatternNode, setHoveredPatternNode] = useState<number | null>(null)
   const [hoveredTargetNode, setHoveredTargetNode] = useState<number | null>(null)
-  const [hoveredOrbitIndex, setHoveredOrbitIndex] = useState<number | null>(null)
+  const [hoveredEquivGroup, setHoveredEquivGroup] = useState<number | null>(null)
 
   const workerRef = useRef<VF3WorkerClient | null>(null)
   const latestReqRef = useRef(0)
@@ -123,13 +123,13 @@ export default function App() {
       ...next.defaultOptions,
     })
     setMatchIndex(0)
-    setShowAllSignal(false)
+    setShowAllMatches(false)
     setHoveredPatternNode(null)
     setHoveredTargetNode(null)
-    setHoveredOrbitIndex(null)
+    setHoveredEquivGroup(null)
   }, [])
 
-  // Run VF3 solver (always with symmetryBreaking: true for canonical unique embeddings)
+  // Run VF3 solver (always with symmetryBreaking: true so duplicate symmetric matches are collapsed)
   useEffect(() => {
     const client = workerRef.current
     if (!client) return
@@ -157,7 +157,7 @@ export default function App() {
         setRuntimeBackend(res.runtime)
         setResult(res)
         setMatchIndex(0)
-        setHoveredOrbitIndex(null)
+        setHoveredEquivGroup(null)
         setSolving(false)
       })
       .catch((err) => {
@@ -183,30 +183,95 @@ export default function App() {
     return map
   }, [activeSolution])
 
-  // Linked hovered pattern & target node sets (supports single-node hover OR orbit-chip hover)
-  const { linkedPatternSet, linkedTargetSet } = useMemo(() => {
+  // Map each pattern node to its symmetry-equivalent group (or [u] if asymmetric)
+  const equivClassOf = useMemo(() => {
+    const map = new Map<number, number[]>()
+    for (const node of preset.pattern.nodes) {
+      map.set(node.id, [node.id])
+    }
+    for (const group of autOrbits) {
+      for (const id of group) {
+        map.set(id, group)
+      }
+    }
+    return map
+  }, [preset.pattern.nodes, autOrbits])
+
+  // Across ALL matches: patternNode -> all target nodes that can match it (including via symmetry)
+  // and targetNode -> all pattern nodes that can match it
+  const { allPatternToTargets, allTargetToPatterns } = useMemo(() => {
+    const pToT = new Map<number, Set<number>>()
+    const tToP = new Map<number, Set<number>>()
+    for (const node of preset.pattern.nodes) {
+      pToT.set(node.id, new Set())
+    }
+    for (const sol of solutions) {
+      sol.forEach((targetId, patternId) => {
+        const equivNodes = equivClassOf.get(patternId) ?? [patternId]
+        let tSet = tToP.get(targetId)
+        if (!tSet) {
+          tSet = new Set()
+          tToP.set(targetId, tSet)
+        }
+        for (const p of equivNodes) {
+          pToT.get(p)?.add(targetId)
+          tSet.add(p)
+        }
+      })
+    }
+    return { allPatternToTargets: pToT, allTargetToPatterns: tToP }
+  }, [preset.pattern.nodes, solutions, equivClassOf])
+
+  // Linked hovered pattern & target node sets (behaves cleanly in both Single Match and All Matches modes)
+  const { linkedPatternSet, linkedTargetSet, linkedAccentColor } = useMemo(() => {
     const pSet = new Set<number>()
     const tSet = new Set<number>()
+    let accent: string | null = null
 
-    if (hoveredOrbitIndex !== null && autOrbits[hoveredOrbitIndex]) {
-      for (const pId of autOrbits[hoveredOrbitIndex]) {
+    if (hoveredEquivGroup !== null && autOrbits[hoveredEquivGroup]) {
+      const group = autOrbits[hoveredEquivGroup]
+      accent = '#D97706'
+      for (const pId of group) {
         pSet.add(pId)
-        if (activeSolution && activeSolution[pId] !== undefined) {
+        if (showAllMatches) {
+          const targets = allPatternToTargets.get(pId)
+          if (targets) for (const tId of targets) tSet.add(tId)
+        } else if (activeSolution && activeSolution[pId] !== undefined) {
           tSet.add(activeSolution[pId])
         }
       }
     } else if (hoveredPatternNode !== null) {
       pSet.add(hoveredPatternNode)
-      if (activeSolution && activeSolution[hoveredPatternNode] !== undefined) {
+      accent = patternColor(hoveredPatternNode)
+      if (showAllMatches) {
+        const targets = allPatternToTargets.get(hoveredPatternNode)
+        if (targets) for (const tId of targets) tSet.add(tId)
+      } else if (activeSolution && activeSolution[hoveredPatternNode] !== undefined) {
         tSet.add(activeSolution[hoveredPatternNode])
       }
     } else if (hoveredTargetNode !== null) {
       tSet.add(hoveredTargetNode)
-      const pId = targetToPattern.get(hoveredTargetNode)
-      if (pId !== undefined) pSet.add(pId)
+      if (showAllMatches) {
+        const patts = allTargetToPatterns.get(hoveredTargetNode)
+        if (patts) for (const pId of patts) pSet.add(pId)
+      } else {
+        const pId = targetToPattern.get(hoveredTargetNode)
+        if (pId !== undefined) pSet.add(pId)
+      }
     }
-    return { linkedPatternSet: pSet, linkedTargetSet: tSet }
-  }, [hoveredOrbitIndex, autOrbits, hoveredPatternNode, hoveredTargetNode, activeSolution, targetToPattern])
+
+    return { linkedPatternSet: pSet, linkedTargetSet: tSet, linkedAccentColor: accent }
+  }, [
+    hoveredEquivGroup,
+    autOrbits,
+    hoveredPatternNode,
+    hoveredTargetNode,
+    showAllMatches,
+    allPatternToTargets,
+    allTargetToPatterns,
+    activeSolution,
+    targetToPattern,
+  ])
 
   // Pattern pane visual overlays
   const patternNodeOverlays = useMemo(() => {
@@ -234,7 +299,7 @@ export default function App() {
   }, [preset.pattern.edges, controls.allowSelfLoops])
 
   // Compute union of all participating nodes & edges across all returned matches
-  const signalData = useMemo(() => {
+  const allMatchesUnion = useMemo(() => {
     const nodes = new Set<number>()
     const edges = new Set<string>()
     if (solutions.length === 0) return { nodes, edges }
@@ -284,20 +349,36 @@ export default function App() {
       return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
     }
 
-    if (showAllSignal) {
+    if (showAllMatches) {
+      const filteringByPatternHover =
+        (hoveredPatternNode !== null || hoveredEquivGroup !== null) && linkedTargetSet.size > 0
       for (const node of preset.target.nodes) {
-        const isSignal = signalData.nodes.has(node.id)
-        nodeMap.set(node.id, {
-          role: isSignal ? 'signal' : 'dimmed',
-          accentColor: isSignal ? '#2563EB' : undefined,
-          linkedHover: linkedTargetSet.has(node.id),
-        })
+        const isLinked = linkedTargetSet.has(node.id)
+        const inAnyMatch = allMatchesUnion.nodes.has(node.id)
+        if (filteringByPatternHover) {
+          nodeMap.set(node.id, {
+            role: isLinked ? 'matched' : inAnyMatch ? 'signal' : 'dimmed',
+            accentColor: isLinked
+              ? (linkedAccentColor ?? '#2563EB')
+              : inAnyMatch
+                ? '#93C5FD'
+                : undefined,
+            linkedHover: isLinked,
+          })
+        } else {
+          nodeMap.set(node.id, {
+            role: inAnyMatch ? 'signal' : 'dimmed',
+            accentColor: inAnyMatch ? '#2563EB' : undefined,
+            linkedHover: isLinked,
+          })
+        }
       }
       preset.target.edges.forEach((_edge, idx) => {
         const key = `e${idx}`
+        const inUnion = allMatchesUnion.edges.has(key)
         edgeMap.set(key, {
-          role: signalData.edges.has(key) ? 'signal' : 'dimmed',
-          accentColor: signalData.edges.has(key) ? '#1D4ED8' : undefined,
+          role: inUnion ? 'signal' : 'dimmed',
+          accentColor: inUnion ? (filteringByPatternHover ? '#93C5FD' : '#1D4ED8') : undefined,
         })
       })
       return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
@@ -349,32 +430,35 @@ export default function App() {
     return { targetNodeOverlays: nodeMap, targetEdgeOverlays: edgeMap }
   }, [
     solutions.length,
-    showAllSignal,
-    signalData,
+    showAllMatches,
+    hoveredPatternNode,
+    hoveredEquivGroup,
+    allMatchesUnion,
     preset.target.nodes,
     preset.target.edges,
     preset.pattern.edges,
     targetToPattern,
     linkedTargetSet,
+    linkedAccentColor,
     controls,
   ])
 
   const stepMatch = useCallback(
     (delta: number) => {
       if (solutions.length === 0) return
-      setShowAllSignal(false)
+      setShowAllMatches(false)
       setMatchIndex((i) => (i + delta + solutions.length) % solutions.length)
     },
     [solutions.length],
   )
 
   const focusActiveMatch = useCallback(() => {
-    if (showAllSignal) {
-      targetPaneRef.current?.focusNodes(Array.from(signalData.nodes))
+    if (showAllMatches) {
+      targetPaneRef.current?.focusNodes(Array.from(allMatchesUnion.nodes))
     } else if (activeSolution) {
       targetPaneRef.current?.focusNodes(activeSolution)
     }
-  }, [activeSolution, showAllSignal, signalData.nodes])
+  }, [activeSolution, showAllMatches, allMatchesUnion.nodes])
 
   const handleTargetNodeClick = useCallback(
     (targetNodeId: number) => {
@@ -382,7 +466,7 @@ export default function App() {
       for (let offset = 1; offset <= solutions.length; offset++) {
         const idx = (safeMatchIndex + offset) % solutions.length
         if (solutions[idx].includes(targetNodeId)) {
-          setShowAllSignal(false)
+          setShowAllMatches(false)
           setMatchIndex(idx)
           return
         }
@@ -423,6 +507,17 @@ export default function App() {
     }))
   }, [preset.pattern.nodeLabelNames])
 
+  // Summary text for hovered pattern node in All Matches mode
+  const allMatchesHoverTargets = useMemo(() => {
+    if (!showAllMatches || hoveredPatternNode === null) return null
+    const ids = Array.from(allPatternToTargets.get(hoveredPatternNode) ?? []).sort((a, b) => a - b)
+    return {
+      patternId: hoveredPatternNode,
+      patternName: preset.pattern.nodes[hoveredPatternNode]?.name ?? `P${hoveredPatternNode}`,
+      targetNames: ids.map((id) => preset.target.nodes[id]?.name ?? `T${id}`),
+    }
+  }, [showAllMatches, hoveredPatternNode, allPatternToTargets, preset.pattern.nodes, preset.target.nodes])
+
   return (
     <div className="flex h-screen w-screen flex-col bg-slate-50 text-slate-900">
       {/* Top Toolbar */}
@@ -441,7 +536,7 @@ export default function App() {
 
           {/* Preset Selector */}
           <label htmlFor="preset-select" className="sr-only">
-            Graph preset
+            Graph example
           </label>
           <select
             id="preset-select"
@@ -459,43 +554,46 @@ export default function App() {
 
         {/* Solver Controls */}
         <div className="flex items-center gap-2 overflow-x-auto">
-          {/* Induced vs Monomorphism segmented control */}
+          {/* Exact Edges vs Allow Extra Edges segmented control */}
           <div
             role="group"
-            aria-label="Matching semantics"
+            aria-label="Edge matching rule"
             className="inline-flex h-8 items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 text-xs"
           >
             <button
               id="btn-mode-induced"
               type="button"
+              title="Exact (induced subgraph): matched target nodes cannot have extra edges between them that are absent in the pattern"
               onClick={() => setControls((c) => ({ ...c, induced: true }))}
-              className={`h-full rounded px-2.5 font-medium transition ${
+              className={`h-full rounded px-2.5 font-medium transition whitespace-nowrap ${
                 controls.induced
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Induced
+              Exact Edges
             </button>
             <button
               id="btn-mode-mono"
               type="button"
+              title="Allow extra edges (monomorphism): matched target nodes may have additional edges beyond the pattern"
               onClick={() => setControls((c) => ({ ...c, induced: false }))}
-              className={`h-full rounded px-2.5 font-medium transition ${
+              className={`h-full rounded px-2.5 font-medium transition whitespace-nowrap ${
                 !controls.induced
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Monomorphism
+              Allow Extra Edges
             </button>
           </div>
 
           <button
             id="btn-toggle-edge-labels"
             type="button"
+            title="Require edge labels to match between pattern and target"
             onClick={() => setControls((c) => ({ ...c, useEdgeLabels: !c.useEdgeLabels }))}
-            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition ${
+            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition whitespace-nowrap ${
               controls.useEdgeLabels
                 ? 'border-blue-200 bg-blue-50 text-blue-800'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -507,8 +605,9 @@ export default function App() {
           <button
             id="btn-toggle-self-loops"
             type="button"
+            title="Include edges that connect a node to itself"
             onClick={() => setControls((c) => ({ ...c, allowSelfLoops: !c.allowSelfLoops }))}
-            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition ${
+            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition whitespace-nowrap ${
               controls.allowSelfLoops
                 ? 'border-blue-200 bg-blue-50 text-blue-800'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -520,8 +619,9 @@ export default function App() {
           <button
             id="btn-toggle-undirected"
             type="button"
+            title="Ignore arrow directions when matching edges"
             onClick={() => setControls((c) => ({ ...c, undirected: !c.undirected }))}
-            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition ${
+            className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition whitespace-nowrap ${
               controls.undirected
                 ? 'border-blue-200 bg-blue-50 text-blue-800'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -536,7 +636,7 @@ export default function App() {
           <div
             title={
               runtimeBackend === 'js'
-                ? 'Running pure-JS VF3 fallback (WebAssembly blocked by host CSP)'
+                ? 'Running pure-JS VF3 fallback (WebAssembly blocked by preview CSP)'
                 : 'Running VF3 WebAssembly solver'
             }
             className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap"
@@ -569,31 +669,31 @@ export default function App() {
 
       {/* Main Split Workspace */}
       <main className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-        {/* Left Pane: Pattern Graph G1 */}
+        {/* Left Pane: Pattern Graph */}
         <section className="relative flex min-h-0 flex-col lg:col-span-4">
           <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Pattern G₁
+                Pattern
               </h2>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                {preset.pattern.nodes.length}V · {preset.pattern.edges.length}E
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+                {preset.pattern.nodes.length} nodes · {preset.pattern.edges.length} edges
               </span>
               {result && (
                 <span
                   id="pattern-aut-badge"
                   title={
                     autSize > 1
-                      ? `Pattern automorphism group has order ${autSize}. Symmetric permutations are deduplicated so each embedding appears once.`
-                      : 'Trivial automorphism group (asymmetric pattern).'
+                      ? `This pattern has ${autSize} symmetries (automorphism group |Aut| = ${autSize}). Swapping equivalent nodes leaves the pattern unchanged, so duplicate permutations are hidden automatically.`
+                      : 'This pattern has no internal symmetries (automorphism group |Aut| = 1).'
                   }
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                  className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums whitespace-nowrap ${
                     autSize > 1
                       ? 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80'
                       : 'bg-slate-100 text-slate-500'
                   }`}
                 >
-                  |Aut(G₁)|={autSize}
+                  {autSize > 1 ? `${autSize} symmetries` : 'No symmetries'}
                 </span>
               )}
             </div>
@@ -603,7 +703,7 @@ export default function App() {
                 id="btn-pattern-reset"
                 type="button"
                 onClick={() => patternPaneRef.current?.resetView()}
-                title="Reset pattern camera"
+                title="Reset pattern view"
                 className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
                 <Maximize2 className="h-3 w-3" />
@@ -613,7 +713,7 @@ export default function App() {
                 id="btn-pattern-relayout"
                 type="button"
                 onClick={() => patternPaneRef.current?.relayout()}
-                title="Recompute pattern force layout"
+                title="Recompute pattern layout"
                 className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
                 <RefreshCw className="h-3 w-3" />
@@ -645,20 +745,21 @@ export default function App() {
               </div>
             )}
 
-            {/* Bottom-Right Automorphism Orbits Card */}
-            {result && (
+            {/* Bottom-Right Equivalent Nodes Card */}
+            {result && autSize > 1 && (
               <div
                 id="pattern-aut-orbits"
+                title="Nodes in the same group are structurally interchangeable without changing the pattern"
                 className="absolute bottom-3 right-3 flex flex-wrap items-center justify-end gap-1.5 rounded-md border border-slate-200/90 bg-white/92 px-2.5 py-1.5 text-[11px] text-slate-600 shadow-2xs backdrop-blur-xs"
               >
-                {autSize > 1 && autOrbits.length > 0 ? (
+                {autOrbits.length > 0 ? (
                   <>
-                    <span className="font-medium text-slate-500">Orbits</span>
+                    <span className="font-medium text-slate-500">Equivalent nodes</span>
                     {autOrbits.map((orbit, idx) => (
                       <span
                         key={orbit.join('-')}
-                        onMouseEnter={() => setHoveredOrbitIndex(idx)}
-                        onMouseLeave={() => setHoveredOrbitIndex(null)}
+                        onMouseEnter={() => setHoveredEquivGroup(idx)}
+                        onMouseLeave={() => setHoveredEquivGroup(null)}
                         className="cursor-default rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-900 ring-1 ring-inset ring-amber-200/80 transition hover:bg-amber-100"
                       >
                         {orbit.map((id) => preset.pattern.nodes[id]?.name ?? `P${id}`).join(' ↔ ')}
@@ -666,8 +767,8 @@ export default function App() {
                     ))}
                   </>
                 ) : (
-                  <span className="font-mono text-[10.5px] text-slate-400">
-                    {autSize > 1 ? `|Aut| = ${autSize} (symmetric)` : 'Asymmetric'}
+                  <span className="font-mono text-[10.5px] text-amber-800">
+                    {autSize} symmetries
                   </span>
                 )}
               </div>
@@ -680,29 +781,32 @@ export default function App() {
           </div>
         </section>
 
-        {/* Right Pane: Target Graph G2 */}
+        {/* Right Pane: Target Graph */}
         <section className="relative flex min-h-0 flex-col lg:col-span-8">
           <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-3.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Target G₂
+                Target
               </h2>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                {preset.target.nodes.length}V · {preset.target.edges.length}E
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+                {preset.target.nodes.length} nodes · {preset.target.edges.length} edges
               </span>
               {result && (
                 <>
                   <span className="text-slate-300">|</span>
-                  <span className="font-mono text-[11px] font-medium text-slate-700 tabular-nums">
+                  <span className="font-mono text-[11px] font-medium text-slate-700 tabular-nums whitespace-nowrap">
                     {result.count.toLocaleString()}
                     {result.truncated ? '+' : ''} unique {result.count === 1 ? 'match' : 'matches'}
                   </span>
                   {autSize > 1 && (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 tabular-nums">
-                      {(result.count * autSize).toLocaleString()} raw
+                    <span
+                      title={`${(result.count * autSize).toLocaleString()} total mappings before deduplicating ${autSize}× pattern symmetries`}
+                      className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] text-slate-500 tabular-nums whitespace-nowrap"
+                    >
+                      {(result.count * autSize).toLocaleString()} with symmetries
                     </span>
                   )}
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
                     {result.elapsedMs < 1
                       ? `${(result.elapsedMs * 1000).toFixed(0)} µs`
                       : `${result.elapsedMs.toFixed(2)} ms`}
@@ -717,7 +821,7 @@ export default function App() {
                 type="button"
                 disabled={solutions.length === 0}
                 onClick={focusActiveMatch}
-                title="Zoom camera to active match (F)"
+                title="Zoom to active match (F)"
                 className="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
               >
                 <Crosshair className="h-3 w-3" />
@@ -727,7 +831,7 @@ export default function App() {
                 id="btn-target-reset"
                 type="button"
                 onClick={() => targetPaneRef.current?.resetView()}
-                title="Reset target camera"
+                title="Reset target view"
                 className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
                 <Maximize2 className="h-3 w-3" />
@@ -737,7 +841,7 @@ export default function App() {
                 id="btn-target-relayout"
                 type="button"
                 onClick={() => targetPaneRef.current?.relayout()}
-                title="Recompute target force layout"
+                title="Recompute target layout"
                 className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
               >
                 <RefreshCw className="h-3 w-3" />
@@ -781,9 +885,9 @@ export default function App() {
                     <ChevronLeft className="h-4 w-4" />
                   </button>
 
-                  <span className="min-w-[104px] text-center font-mono text-xs font-medium text-slate-800 tabular-nums">
-                    {showAllSignal
-                      ? `All (${signalData.nodes.size} nodes)`
+                  <span className="min-w-[116px] text-center font-mono text-xs font-medium text-slate-800 tabular-nums">
+                    {showAllMatches
+                      ? `All (${allMatchesUnion.nodes.size} nodes)`
                       : `Match ${safeMatchIndex + 1} / ${solutions.length}`}
                   </span>
 
@@ -802,21 +906,21 @@ export default function App() {
                   <button
                     id="btn-toggle-signal"
                     type="button"
-                    onClick={() => setShowAllSignal((v) => !v)}
-                    title="Highlight every target node participating in at least one match"
-                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition ${
-                      showAllSignal
+                    onClick={() => setShowAllMatches((v) => !v)}
+                    title="Highlight every target node and edge that appears in at least one match"
+                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition whitespace-nowrap ${
+                      showAllMatches
                         ? 'bg-blue-600 text-white'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
                     <Layers className="h-3.5 w-3.5" />
-                    All Signal
+                    All Matches
                   </button>
                 </>
               ) : (
                 <span className="px-3 py-1 text-xs font-medium text-slate-500">
-                  {solving ? 'Searching…' : 'No subgraph matches under current constraints'}
+                  {solving ? 'Searching…' : 'No matches found under current rules'}
                 </span>
               )}
             </div>
@@ -830,7 +934,7 @@ export default function App() {
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap">
             Mapping
           </span>
-          {activeSolution && !showAllSignal ? (
+          {activeSolution && !showAllMatches ? (
             <div className="flex items-center gap-1.5">
               {activeSolution.map((targetId, patternId) => {
                 const pNode = preset.pattern.nodes[patternId]
@@ -863,22 +967,37 @@ export default function App() {
                 )
               })}
             </div>
+          ) : allMatchesHoverTargets ? (
+            <span className="flex items-center gap-1.5 font-mono text-xs text-slate-700 whitespace-nowrap">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: patternColor(allMatchesHoverTargets.patternId) }}
+              />
+              <span className="font-semibold">{allMatchesHoverTargets.patternName}</span>
+              <span className="text-slate-400">matches</span>
+              <span>
+                {allMatchesHoverTargets.targetNames.length > 0
+                  ? allMatchesHoverTargets.targetNames.join(', ')
+                  : 'no target nodes'}
+              </span>
+              <span className="text-slate-400">
+                ({allMatchesHoverTargets.targetNames.length})
+              </span>
+            </span>
           ) : (
-            <span className="text-xs text-slate-400">
-              {showAllSignal
-                ? `Showing union of ${solutions.length} unique embeddings (${signalData.nodes.size} participating target nodes)`
-                : 'Hover nodes to inspect correspondences · Click a target node to jump to its match'}
+            <span className="text-xs text-slate-400 whitespace-nowrap">
+              {showAllMatches
+                ? `Showing all ${solutions.length} matches (${allMatchesUnion.nodes.size} target nodes) — hover any pattern node to see all its target matches`
+                : 'Hover nodes to highlight matches · Click a target node to jump to its match'}
             </span>
           )}
         </div>
 
         <div className="hidden items-center gap-3 font-mono text-[11px] text-slate-400 sm:flex whitespace-nowrap tabular-nums">
           {result && (
-            <>
-              <span>order [{result.patternOrder.join(',')}]</span>
-              <span>·</span>
-              <span>{result.statesVisited.toLocaleString()} states</span>
-            </>
+            <span title={`VF3 node matching order: [${result.patternOrder.join(', ')}]`}>
+              {result.statesVisited.toLocaleString()} search steps
+            </span>
           )}
           <span>·</span>
           <span>←/→ step · F focus · drag nodes</span>

@@ -59,18 +59,30 @@ async function loadPureJsModule(jsFallbackUrl: string): Promise<VF3WasmModule> {
   }
 }
 
+function isWasmAllowed(): boolean {
+  try {
+    if (typeof WebAssembly !== 'object' || typeof WebAssembly.Module !== 'function') return false
+    // Minimal 8-byte valid WASM header; fails synchronously in <0.1ms if CSP blocks WASM
+    new WebAssembly.Module(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]))
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function getRuntime(urls: WasmAssetUrls): Promise<LoadedRuntime> {
   if (!runtimePromise) {
     runtimePromise = (async () => {
-      try {
-        const vf3 = await loadWasmModule(urls.mjsUrl, urls.wasmUrl)
-        return { vf3, runtime: 'wasm' as const }
-      } catch {
-        // Strict CSP iframe (missing 'wasm-unsafe-eval') blocks WebAssembly.instantiate;
-        // transparently fall back to the pure-JS WASM2JS build of vf3lib.
-        const vf3 = await loadPureJsModule(urls.jsFallbackUrl)
-        return { vf3, runtime: 'js' as const }
+      if (isWasmAllowed()) {
+        try {
+          const vf3 = await loadWasmModule(urls.mjsUrl, urls.wasmUrl)
+          return { vf3, runtime: 'wasm' as const }
+        } catch {
+          // Fall through to pure-JS fallback
+        }
       }
+      const vf3 = await loadPureJsModule(urls.jsFallbackUrl)
+      return { vf3, runtime: 'js' as const }
     })().catch((err) => {
       runtimePromise = null
       throw err
