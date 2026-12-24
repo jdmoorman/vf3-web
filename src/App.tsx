@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  GripVertical,
   Layers,
   Maximize2,
   RefreshCw,
@@ -90,7 +91,8 @@ export default function App() {
   const [hoveredTargetNode, setHoveredTargetNode] = useState<number | null>(null)
   const [hoveredEquivGroup, setHoveredEquivGroup] = useState<number | null>(null)
 
-  // Resizable Pattern inset dimensions (pixels)
+  // Resizable & draggable Pattern inset geometry (pixels)
+  const [insetPos, setInsetPos] = useState({ x: 12, y: 12 })
   const [insetSize, setInsetSize] = useState({ width: 356, height: 360 })
   const workspaceRef = useRef<HTMLElement | null>(null)
 
@@ -98,6 +100,46 @@ export default function App() {
   const latestReqRef = useRef(0)
   const patternPaneRef = useRef<SigmaPaneHandle | null>(null)
   const targetPaneRef = useRef<SigmaPaneHandle | null>(null)
+
+  const startInsetDrag = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      if ((e.target as HTMLElement).closest('button')) return
+      e.preventDefault()
+      e.stopPropagation()
+      const targetEl = e.currentTarget
+      targetEl.setPointerCapture(e.pointerId)
+
+      const startX = e.clientX
+      const startY = e.clientY
+      const origX = insetPos.x
+      const origY = insetPos.y
+      const bounds = workspaceRef.current?.getBoundingClientRect()
+      const maxX = bounds ? Math.max(8, Math.floor(bounds.width - insetSize.width - 8)) : 1200
+      const maxY = bounds ? Math.max(8, Math.floor(bounds.height - insetSize.height - 8)) : 800
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX
+        const dy = ev.clientY - startY
+        setInsetPos({
+          x: Math.min(maxX, Math.max(8, Math.round(origX + dx))),
+          y: Math.min(maxY, Math.max(8, Math.round(origY + dy))),
+        })
+      }
+
+      const onUp = (ev: PointerEvent) => {
+        targetEl.releasePointerCapture(ev.pointerId)
+        targetEl.removeEventListener('pointermove', onMove)
+        targetEl.removeEventListener('pointerup', onUp)
+        targetEl.removeEventListener('pointercancel', onUp)
+      }
+
+      targetEl.addEventListener('pointermove', onMove)
+      targetEl.addEventListener('pointerup', onUp)
+      targetEl.addEventListener('pointercancel', onUp)
+    },
+    [insetPos.x, insetPos.y, insetSize.width, insetSize.height],
+  )
 
   const startInsetResize = useCallback(
     (axis: 'x' | 'y' | 'both') => (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -111,8 +153,12 @@ export default function App() {
       const startW = insetSize.width
       const startH = insetSize.height
       const bounds = workspaceRef.current?.getBoundingClientRect()
-      const maxW = bounds ? Math.max(300, Math.floor(bounds.width * 0.72)) : 760
-      const maxH = bounds ? Math.max(260, Math.floor(bounds.height * 0.85)) : 680
+      const maxW = bounds
+        ? Math.max(260, Math.min(Math.floor(bounds.width * 0.72), Math.floor(bounds.width - insetPos.x - 8)))
+        : 760
+      const maxH = bounds
+        ? Math.max(250, Math.min(Math.floor(bounds.height * 0.85), Math.floor(bounds.height - insetPos.y - 8)))
+        : 680
 
       const onMove = (ev: PointerEvent) => {
         const dx = ev.clientX - startX
@@ -134,7 +180,7 @@ export default function App() {
       targetEl.addEventListener('pointerup', onUp)
       targetEl.addEventListener('pointercancel', onUp)
     },
-    [insetSize.width, insetSize.height],
+    [insetPos.x, insetPos.y, insetSize.width, insetSize.height],
   )
 
   // Build Graphology instances once per preset change
@@ -892,18 +938,31 @@ export default function App() {
           )}
         </div>
 
-        {/* Top-Left Resizable Pattern Inset */}
+        {/* Draggable & Resizable Pattern Inset */}
         <section
           id="pattern-inset"
           aria-label="Pattern graph inset"
-          style={{ width: insetSize.width, height: insetSize.height }}
-          className="absolute top-3 left-3 z-20 flex flex-col overflow-hidden rounded-xl border border-slate-200/95 bg-white/95 shadow-md backdrop-blur-sm"
+          style={{
+            left: insetPos.x,
+            top: insetPos.y,
+            width: insetSize.width,
+            height: insetSize.height,
+          }}
+          className="absolute z-20 flex flex-col overflow-hidden rounded-xl border border-slate-200/95 bg-white/95 shadow-md backdrop-blur-sm"
         >
-          {/* Inset Header */}
-          <div className="flex h-9 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Pattern
-            </h2>
+          {/* Draggable Inset Header */}
+          <div
+            id="pattern-inset-header"
+            title="Drag to move pattern inset"
+            onPointerDown={startInsetDrag}
+            className="flex h-9 shrink-0 cursor-grab items-center justify-between border-b border-slate-200/80 bg-white px-2.5 select-none active:cursor-grabbing"
+          >
+            <div className="flex items-center gap-1">
+              <GripVertical className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Pattern
+              </h2>
+            </div>
 
             <div className="flex items-center gap-1">
               <button
