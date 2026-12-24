@@ -62,12 +62,14 @@ export type WorkerRequest =
   | {
       id: number
       type: 'init'
-      wasmBaseUrl: string
+      mjsUrl: string
+      wasmUrl: string
     }
   | {
       id: number
       type: 'solve'
-      wasmBaseUrl: string
+      mjsUrl: string
+      wasmUrl: string
       pattern: GraphInput
       target: GraphInput
       options: SolveOptions

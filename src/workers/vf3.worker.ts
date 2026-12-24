@@ -4,27 +4,39 @@ import type { WorkerRequest, WorkerResponse } from '../types/graph'
 
 let modulePromise: Promise<VF3WasmModule> | null = null
 
-function joinUrl(base: string, path: string): string {
+async function loadViaFetchBlob(mjsUrl: string, wasmUrl: string): Promise<VF3WasmModule> {
+  const [mjsRes, wasmRes] = await Promise.all([fetch(mjsUrl), fetch(wasmUrl)])
+  if (!mjsRes.ok) throw new Error(`HTTP ${mjsRes.status} fetching ${mjsUrl}`)
+  if (!wasmRes.ok) throw new Error(`HTTP ${wasmRes.status} fetching ${wasmUrl}`)
+  const [mjsCode, wasmBuf] = await Promise.all([mjsRes.text(), wasmRes.arrayBuffer()])
+  const blobUrl = URL.createObjectURL(new Blob([mjsCode], { type: 'text/javascript' }))
   try {
-    return new URL(path, base).href
-  } catch {
-    const cleanBase = base.endsWith('/') ? base : `${base}/`
-    const cleanPath = path.startsWith('/') ? path.slice(1) : path
-    return `${cleanBase}${cleanPath}`
+    const imported = (await import(/* @vite-ignore */ blobUrl)) as {
+      default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+    }
+    return await imported.default({ wasmBinary: new Uint8Array(wasmBuf) })
+  } finally {
+    URL.revokeObjectURL(blobUrl)
   }
 }
 
-async function getVF3Module(wasmBaseUrl: string): Promise<VF3WasmModule> {
+async function getVF3Module(mjsUrl: string, wasmUrl: string): Promise<VF3WasmModule> {
   if (!modulePromise) {
     modulePromise = (async () => {
-      const scriptUrl = joinUrl(wasmBaseUrl, 'vf3.mjs')
-      const imported = (await import(/* @vite-ignore */ scriptUrl)) as {
-        default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+      try {
+        const imported = (await import(/* @vite-ignore */ mjsUrl)) as {
+          default: (arg?: Record<string, unknown>) => Promise<VF3WasmModule>
+        }
+        return await imported.default({
+          locateFile: () => wasmUrl,
+        })
+      } catch {
+        return loadViaFetchBlob(mjsUrl, wasmUrl)
       }
-      return imported.default({
-        locateFile: (path: string) => joinUrl(wasmBaseUrl, path),
-      })
-    })()
+    })().catch((err) => {
+      modulePromise = null
+      throw err
+    })
   }
   return modulePromise
 }
@@ -33,7 +45,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const req = event.data
   if (req.type === 'init') {
     try {
-      await getVF3Module(req.wasmBaseUrl)
+      await getVF3Module(req.mjsUrl, req.wasmUrl)
       const msg: WorkerResponse = { id: 0, type: 'ready' }
       self.postMessage(msg)
     } catch (err) {
@@ -49,7 +61,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
   if (req.type !== 'solve') return
   try {
-    const vf3 = await getVF3Module(req.wasmBaseUrl)
+    const vf3 = await getVF3Module(req.mjsUrl, req.wasmUrl)
     const result = vf3.solveSubgraph(req.pattern, req.target, req.options)
     const msg: WorkerResponse = { id: req.id, type: 'result', result }
     self.postMessage(msg)
