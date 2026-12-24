@@ -247,7 +247,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
                 state.isHovered || state.linkedHover ? 10 : state.role === 'matched' ? 5 : 0,
               label: (attrs) => attrs.displayLabel,
               labelSize: (_attrs, state) =>
-                kind === 'pattern' ? 13 : state.role === 'matched' || state.linkedHover ? 12.5 : 11,
+                kind === 'pattern' ? 11.5 : state.role === 'matched' || state.linkedHover ? 12.5 : 11,
               labelColor: (_attrs, state) => {
                 if (state.isHovered || state.linkedHover) return '#0F172A'
                 if (state.role === 'matched') return '#0F172A'
@@ -260,7 +260,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
                 if (state.role === 'dimmed') return 'hidden'
                 return 'auto'
               },
-              labelPosition: 'right',
+              labelPosition: kind === 'pattern' ? 'below' : 'right',
               backdropVisibility: (_attrs, state) =>
                 state.isHovered || state.linkedHover ? 'visible' : 'hidden',
               backdropColor: '#FFFFFF',
@@ -345,7 +345,9 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
               if (rafResizeId !== null) cancelAnimationFrame(rafResizeId)
               rafResizeId = requestAnimationFrame(() => {
                 rafResizeId = null
-                instance?.resize()
+                if (!instance) return
+                instance.resize()
+                instance.refresh()
               })
             })
           : null
