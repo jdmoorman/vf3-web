@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import Sigma from 'sigma'
 import {
   extremityArrow,
@@ -72,6 +72,9 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
     ref,
   ) {
     const containerRef = useRef<HTMLDivElement | null>(null)
+    const gridPatternId = useId()
+    const gridPatternRef = useRef<SVGPatternElement | null>(null)
+    const gridCircleRef = useRef<SVGCircleElement | null>(null)
     const sigmaRef = useRef<Sigma<
       GraphNodeAttrs,
       GraphEdgeAttrs,
@@ -319,7 +322,10 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
       let lastBgKey = ''
 
       const syncBackground = () => {
-        if (!instance || !container) return
+        const patternEl = gridPatternRef.current
+        const circleEl = gridCircleRef.current
+        if (!instance || !patternEl || !circleEl) return
+
         const origin = instance.framedGraphToViewport({ x: 0.5, y: 0.5 })
         if (worldPitch === null) {
           const ref = instance.framedGraphToViewport({ x: 1.5, y: 0.5 })
@@ -339,14 +345,89 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
         if (key === lastBgKey) return
         lastBgKey = key
 
-        container.style.setProperty('--grid-step', `${stepPx.toFixed(2)}px`)
-        container.style.setProperty('--grid-x', `${bgX.toFixed(2)}px`)
-        container.style.setProperty('--grid-y', `${bgY.toFixed(2)}px`)
-        container.style.setProperty('--grid-dot', `${dotRadius.toFixed(2)}px`)
+        const stepStr = stepPx.toFixed(2)
+        const halfStr = (stepPx / 2).toFixed(2)
+        patternEl.setAttribute('width', stepStr)
+        patternEl.setAttribute('height', stepStr)
+        patternEl.setAttribute('x', bgX.toFixed(2))
+        patternEl.setAttribute('y', bgY.toFixed(2))
+        circleEl.setAttribute('cx', halfStr)
+        circleEl.setAttribute('cy', halfStr)
+        circleEl.setAttribute('r', dotRadius.toFixed(2))
       }
 
       instance.on('afterRender', syncBackground)
       syncBackground()
+
+      // Smooth continuous wheel/trackpad zoom (replaces Sigma's throttled step-animate wheel)
+      let zoomRafId: number | null = null
+      let targetRatio: number | null = null
+      let zoomAnchor = { x: 0, y: 0 }
+      let lastZoomTime = 0
+
+      const cancelSmoothZoom = () => {
+        if (zoomRafId !== null) {
+          cancelAnimationFrame(zoomRafId)
+          zoomRafId = null
+        }
+        targetRatio = null
+      }
+
+      const stepSmoothZoom = (now: number) => {
+        zoomRafId = null
+        if (!instance || targetRatio === null) return
+
+        const camera = instance.getCamera()
+        const currentRatio = camera.getState().ratio
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastZoomTime) / 1000))
+        lastZoomTime = now
+
+        const alpha = 1 - Math.exp(-dt * 28)
+        let nextRatio = currentRatio * Math.pow(targetRatio / currentRatio, alpha)
+        const done = Math.abs(nextRatio - targetRatio) / targetRatio < 0.0008
+        if (done) {
+          nextRatio = targetRatio
+          targetRatio = null
+        }
+
+        camera.setState(instance.getViewportZoomedState(zoomAnchor, nextRatio))
+
+        if (!done) {
+          zoomRafId = requestAnimationFrame(stepSmoothZoom)
+        }
+      }
+
+      const mouseCaptor = instance.getMouseCaptor()
+      mouseCaptor.on('wheel', (e) => {
+        if (!instance) return
+        const orig = e.original as WheelEvent
+        let dy = orig.deltaY
+        if (!dy) return
+
+        e.preventSigmaDefault()
+        orig.preventDefault()
+        orig.stopPropagation()
+
+        if (orig.deltaMode === 1) dy *= 16
+        else if (orig.deltaMode === 2) dy *= 400
+        dy = Math.max(-160, Math.min(160, dy))
+
+        const camera = instance.getCamera()
+        const sensitivity = orig.ctrlKey ? 0.006 : 0.0016
+        const factor = Math.exp(dy * sensitivity)
+        const baseRatio = targetRatio ?? camera.getState().ratio
+        const nextTarget = camera.getBoundedRatio(baseRatio * factor)
+        if (nextTarget === baseRatio && targetRatio === null) return
+
+        zoomAnchor = { x: e.x, y: e.y }
+        targetRatio = nextTarget
+        if (zoomRafId === null) {
+          lastZoomTime = performance.now()
+          zoomRafId = requestAnimationFrame(stepSmoothZoom)
+        }
+      })
+
+      mouseCaptor.on('mousedown', cancelSmoothZoom)
 
       instance.on('enterNode', ({ node }) => {
         onHoverRef.current?.(Number(node))
@@ -374,6 +455,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
       resizeObserver?.observe(container)
 
       return () => {
+        cancelSmoothZoom()
         if (rafResizeId !== null) cancelAnimationFrame(rafResizeId)
         resizeObserver?.disconnect()
         instance?.kill()
@@ -421,6 +503,24 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
       )
     }
 
-    return <div ref={containerRef} className="graph-surface h-full w-full" />
+    return (
+      <div className="graph-surface relative h-full w-full overflow-hidden">
+        <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
+          <defs>
+            <pattern
+              ref={gridPatternRef}
+              id={gridPatternId}
+              width="22"
+              height="22"
+              patternUnits="userSpaceOnUse"
+            >
+              <circle ref={gridCircleRef} cx="11" cy="11" r="1" fill="rgba(148, 163, 184, 0.34)" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill={`url(#${gridPatternId})`} />
+        </svg>
+        <div ref={containerRef} className="relative h-full w-full" />
+      </div>
+    )
   },
 )
