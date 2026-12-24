@@ -43,6 +43,7 @@ interface CustomEdgeState {
 
 interface CustomGraphState {
   undirected: boolean
+  useNodeLabels: boolean
   useEdgeLabels: boolean
 }
 
@@ -50,6 +51,7 @@ interface SigmaGraphPaneProps {
   graph: AppGraph
   kind: 'pattern' | 'target'
   undirected: boolean
+  useNodeLabels: boolean
   useEdgeLabels: boolean
   nodeOverlays: Map<number, NodeVisualOverlay>
   edgeOverlays: Map<string, EdgeVisualOverlay>
@@ -63,6 +65,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
       graph,
       kind,
       undirected,
+      useNodeLabels,
       useEdgeLabels,
       nodeOverlays,
       edgeOverlays,
@@ -75,6 +78,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
     const gridPatternId = useId()
     const gridPatternRef = useRef<SVGPatternElement | null>(null)
     const gridCircleRef = useRef<SVGCircleElement | null>(null)
+    const prevUseNodeLabelsRef = useRef(useNodeLabels)
     const sigmaRef = useRef<Sigma<
       GraphNodeAttrs,
       GraphEdgeAttrs,
@@ -183,6 +187,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
           },
           customGraphState: {
             undirected,
+            useNodeLabels,
             useEdgeLabels,
           },
           settings: {
@@ -207,7 +212,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
             nodes: {
               x: { attribute: 'x' },
               y: { attribute: 'y' },
-              shape: { attribute: 'shape', defaultValue: 'circle' },
+              shape: (attrs, _state, graphState) => (graphState.useNodeLabels ? attrs.shape : 'circle'),
               size: (attrs, state) => {
                 const isHot = state.isHovered || state.linkedHover
                 if (kind === 'pattern') {
@@ -234,7 +239,8 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
                   : 'nodes',
               zIndex: (_attrs, state) =>
                 state.isHovered || state.linkedHover ? 10 : state.role === 'matched' ? 5 : 0,
-              label: (attrs) => attrs.displayLabel,
+              label: (attrs, _state, graphState) =>
+                graphState.useNodeLabels ? attrs.displayLabel : attrs.baseName,
               labelSize: (_attrs, state) =>
                 kind === 'pattern' ? 11.5 : state.role === 'matched' || state.linkedHover ? 12.5 : 11,
               labelColor: (_attrs, state) => {
@@ -464,12 +470,15 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [graph, kind])
 
-    // Sync lightweight visual overlays without recreating Sigma or re-indexing geometry
+    // Sync visual overlays without recreating Sigma (re-index only when node shapes change)
     useEffect(() => {
       const sigma = sigmaRef.current
       if (!sigma) return
 
-      sigma.setGraphState({ undirected, useEdgeLabels })
+      const nodeLabelsChanged = prevUseNodeLabelsRef.current !== useNodeLabels
+      prevUseNodeLabelsRef.current = useNodeLabels
+
+      sigma.setGraphState({ undirected, useNodeLabels, useEdgeLabels })
 
       graph.forEachNode((key) => {
         const id = Number(key)
@@ -489,8 +498,8 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
         })
       })
 
-      sigma.scheduleRefresh({ skipIndexation: true })
-    }, [graph, nodeOverlays, edgeOverlays, undirected, useEdgeLabels])
+      sigma.scheduleRefresh({ skipIndexation: !nodeLabelsChanged })
+    }, [graph, nodeOverlays, edgeOverlays, undirected, useNodeLabels, useEdgeLabels])
 
     if (webglError) {
       return (

@@ -8,6 +8,7 @@ export interface GraphNodeAttrs {
   nodeId: number
   nodeLabel: number
   nodeTypeName: string
+  baseName: string
   displayLabel: string
   shape: string
   baseColor: string
@@ -61,6 +62,7 @@ export function buildGraphologyGraph(
       nodeId: node.id,
       nodeLabel: node.label,
       nodeTypeName: typeName,
+      baseName,
       displayLabel,
       shape: shapeForNodeLabel(node.label),
       baseColor: kind === 'pattern' ? patternColor(node.id) : neutralLabelColor(node.label),

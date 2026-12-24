@@ -73,6 +73,7 @@ export default function App() {
   const [controls, setControls] = useState<SolverControls>({
     induced: true,
     undirected: false,
+    useNodeLabels: true,
     useEdgeLabels: true,
     allowSelfLoops: false,
     ...PRESETS[0].defaultOptions,
@@ -92,9 +93,9 @@ export default function App() {
 
   // Draggable & resizable unified floating inspector panel
   const [insetPos, setInsetPos] = useState({ x: 12, y: 12 })
-  const [insetSize, setInsetSize] = useState({ width: 392, patternHeight: 168 })
-  const [patternInfoOpen, setPatternInfoOpen] = useState(true)
-  const [targetInfoOpen, setTargetInfoOpen] = useState(true)
+  const [insetSize, setInsetSize] = useState({ width: 392, patternHeight: 205 })
+  const [patternInfoOpen, setPatternInfoOpen] = useState(false)
+  const [targetInfoOpen, setTargetInfoOpen] = useState(false)
   const [searchParamsOpen, setSearchParamsOpen] = useState(true)
   const workspaceRef = useRef<HTMLElement | null>(null)
 
@@ -218,6 +219,7 @@ export default function App() {
     setControls({
       induced: true,
       undirected: false,
+      useNodeLabels: true,
       useEdgeLabels: true,
       allowSelfLoops: false,
       ...next.defaultOptions,
@@ -238,8 +240,8 @@ export default function App() {
     setSolving(true)
     setError(null)
 
-    const patternInput = graphSpecToWasmInput(preset.pattern)
-    const targetInput = graphSpecToWasmInput(preset.target)
+    const patternInput = graphSpecToWasmInput(preset.pattern, controls.useNodeLabels)
+    const targetInput = graphSpecToWasmInput(preset.target, controls.useNodeLabels)
 
     client
       .solve(patternInput, targetInput, {
@@ -732,6 +734,7 @@ export default function App() {
           graph={targetGraph}
           kind="target"
           undirected={controls.undirected}
+          useNodeLabels={controls.useNodeLabels}
           useEdgeLabels={controls.useEdgeLabels}
           nodeOverlays={targetNodeOverlays}
           edgeOverlays={targetEdgeOverlays}
@@ -777,6 +780,7 @@ export default function App() {
               graph={patternGraph}
               kind="pattern"
               undirected={controls.undirected}
+              useNodeLabels={controls.useNodeLabels}
               useEdgeLabels={controls.useEdgeLabels}
               nodeOverlays={patternNodeOverlays}
               edgeOverlays={patternEdgeOverlays}
@@ -1144,6 +1148,7 @@ export default function App() {
                   <span className="truncate font-mono text-[10.5px] text-slate-400">
                     {[
                       controls.induced ? 'Exact edges' : 'Extra edges',
+                      controls.useNodeLabels ? 'Node labels' : null,
                       controls.useEdgeLabels ? 'Edge labels' : null,
                       controls.allowSelfLoops ? 'Self-loops' : null,
                       controls.undirected ? 'Undirected' : null,
@@ -1192,7 +1197,21 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      id="btn-toggle-node-labels"
+                      type="button"
+                      title="Require node labels to match between pattern and target"
+                      onClick={() => setControls((c) => ({ ...c, useNodeLabels: !c.useNodeLabels }))}
+                      className={`inline-flex h-6.5 items-center justify-center rounded-md border px-2 text-[11px] font-medium transition whitespace-nowrap ${
+                        controls.useNodeLabels
+                          ? 'border-blue-200 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Node Labels
+                    </button>
+
                     <button
                       id="btn-toggle-edge-labels"
                       type="button"

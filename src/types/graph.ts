@@ -34,6 +34,7 @@ export interface PresetScenario {
 export interface SolverControls {
   induced: boolean
   undirected: boolean
+  useNodeLabels: boolean
   useEdgeLabels: boolean
   allowSelfLoops: boolean
 }
@@ -46,11 +47,13 @@ export interface ExtendedSolveResult extends SolveResult {
   runtime: RuntimeBackend
 }
 
-export function graphSpecToWasmInput(spec: GraphSpec): GraphInput {
+export function graphSpecToWasmInput(spec: GraphSpec, useNodeLabels = true): GraphInput {
   const numNodes = spec.nodes.length
   const nodeLabels = new Int32Array(numNodes)
-  for (let i = 0; i < numNodes; i++) {
-    nodeLabels[i] = spec.nodes[i].label
+  if (useNodeLabels) {
+    for (let i = 0; i < numNodes; i++) {
+      nodeLabels[i] = spec.nodes[i].label
+    }
   }
   const numEdges = spec.edges.length
   const edgeSrc = new Uint32Array(numEdges)

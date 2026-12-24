@@ -360,6 +360,7 @@ function makeSymmetricDiamondPreset(): PresetScenario {
     defaultOptions: {
       induced: true,
       undirected: false,
+      useNodeLabels: false,
       useEdgeLabels: false,
       allowSelfLoops: false,
     },
