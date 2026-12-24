@@ -241,13 +241,16 @@ export default function App() {
         }
       }
     } else if (hoveredPatternNode !== null) {
-      pSet.add(hoveredPatternNode)
+      const equivNodes = equivClassOf.get(hoveredPatternNode) ?? [hoveredPatternNode]
       accent = patternColor(hoveredPatternNode)
-      if (showAllMatches) {
-        const targets = allPatternToTargets.get(hoveredPatternNode)
-        if (targets) for (const tId of targets) tSet.add(tId)
-      } else if (activeSolution && activeSolution[hoveredPatternNode] !== undefined) {
-        tSet.add(activeSolution[hoveredPatternNode])
+      for (const pId of equivNodes) {
+        pSet.add(pId)
+        if (showAllMatches) {
+          const targets = allPatternToTargets.get(pId)
+          if (targets) for (const tId of targets) tSet.add(tId)
+        } else if (activeSolution && activeSolution[pId] !== undefined) {
+          tSet.add(activeSolution[pId])
+        }
       }
     } else if (hoveredTargetNode !== null) {
       tSet.add(hoveredTargetNode)
@@ -266,6 +269,7 @@ export default function App() {
     autOrbits,
     hoveredPatternNode,
     hoveredTargetNode,
+    equivClassOf,
     showAllMatches,
     allPatternToTargets,
     allTargetToPatterns,
@@ -510,13 +514,21 @@ export default function App() {
   // Summary text for hovered pattern node in All Matches mode
   const allMatchesHoverTargets = useMemo(() => {
     if (!showAllMatches || hoveredPatternNode === null) return null
+    const equivNodes = equivClassOf.get(hoveredPatternNode) ?? [hoveredPatternNode]
     const ids = Array.from(allPatternToTargets.get(hoveredPatternNode) ?? []).sort((a, b) => a - b)
     return {
       patternId: hoveredPatternNode,
-      patternName: preset.pattern.nodes[hoveredPatternNode]?.name ?? `P${hoveredPatternNode}`,
+      patternName: equivNodes.map((id) => preset.pattern.nodes[id]?.name ?? `P${id}`).join(' ↔ '),
       targetNames: ids.map((id) => preset.target.nodes[id]?.name ?? `T${id}`),
     }
-  }, [showAllMatches, hoveredPatternNode, allPatternToTargets, preset.pattern.nodes, preset.target.nodes])
+  }, [
+    showAllMatches,
+    hoveredPatternNode,
+    equivClassOf,
+    allPatternToTargets,
+    preset.pattern.nodes,
+    preset.target.nodes,
+  ])
 
   return (
     <div className="flex h-screen w-screen flex-col bg-slate-50 text-slate-900">
