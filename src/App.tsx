@@ -183,19 +183,43 @@ export default function App() {
     return map
   }, [activeSolution])
 
-  // Map each pattern node to its symmetry-equivalent group (or [u] if asymmetric)
-  const equivClassOf = useMemo(() => {
-    const map = new Map<number, number[]>()
+  // Partition pattern nodes into symmetry equivalence classes (ordered by smallest node ID)
+  // so equivalent nodes share one color and non-equivalent roles get distinct sequential colors.
+  const { equivClasses, equivClassOf, roleIndexOf } = useMemo(() => {
+    const classOf = new Map<number, number[]>()
     for (const node of preset.pattern.nodes) {
-      map.set(node.id, [node.id])
+      classOf.set(node.id, [node.id])
     }
     for (const group of autOrbits) {
-      for (const id of group) {
-        map.set(id, group)
+      const sorted = [...group].sort((a, b) => a - b)
+      for (const id of sorted) {
+        classOf.set(id, sorted)
       }
     }
-    return map
+    const seen = new Set<number>()
+    const ordered: number[][] = []
+    for (const node of preset.pattern.nodes) {
+      const grp = classOf.get(node.id) ?? [node.id]
+      if (!seen.has(grp[0])) {
+        seen.add(grp[0])
+        ordered.push(grp)
+      }
+    }
+    const idxMap = new Map<number, number>()
+    ordered.forEach((grp, idx) => {
+      for (const id of grp) idxMap.set(id, idx)
+    })
+    return { equivClasses: ordered, equivClassOf: classOf, roleIndexOf: idxMap }
   }, [preset.pattern.nodes, autOrbits])
+
+  const roleColor = useCallback(
+    (patternNodeId: number) => patternColor(roleIndexOf.get(patternNodeId) ?? patternNodeId),
+    [roleIndexOf],
+  )
+  const roleTint = useCallback(
+    (patternNodeId: number) => patternTint(roleIndexOf.get(patternNodeId) ?? patternNodeId),
+    [roleIndexOf],
+  )
 
   // Across ALL matches: patternNode -> all target nodes that can match it (including via symmetry)
   // and targetNode -> all pattern nodes that can match it
@@ -230,7 +254,7 @@ export default function App() {
 
     if (hoveredEquivGroup !== null && autOrbits[hoveredEquivGroup]) {
       const group = autOrbits[hoveredEquivGroup]
-      accent = '#D97706'
+      accent = roleColor(group[0])
       for (const pId of group) {
         pSet.add(pId)
         if (showAllMatches) {
@@ -242,7 +266,7 @@ export default function App() {
       }
     } else if (hoveredPatternNode !== null) {
       const equivNodes = equivClassOf.get(hoveredPatternNode) ?? [hoveredPatternNode]
-      accent = patternColor(hoveredPatternNode)
+      accent = roleColor(hoveredPatternNode)
       for (const pId of equivNodes) {
         pSet.add(pId)
         if (showAllMatches) {
@@ -270,6 +294,7 @@ export default function App() {
     hoveredPatternNode,
     hoveredTargetNode,
     equivClassOf,
+    roleColor,
     showAllMatches,
     allPatternToTargets,
     allTargetToPatterns,
@@ -277,18 +302,18 @@ export default function App() {
     targetToPattern,
   ])
 
-  // Pattern pane visual overlays
+  // Pattern pane visual overlays (colored by structural equivalence class)
   const patternNodeOverlays = useMemo(() => {
     const map = new Map<number, NodeVisualOverlay>()
     for (const node of preset.pattern.nodes) {
       map.set(node.id, {
         role: 'normal',
-        accentColor: patternColor(node.id),
+        accentColor: roleColor(node.id),
         linkedHover: linkedPatternSet.has(node.id),
       })
     }
     return map
-  }, [preset.pattern.nodes, linkedPatternSet])
+  }, [preset.pattern.nodes, roleColor, linkedPatternSet])
 
   const patternEdgeOverlays = useMemo(() => {
     const map = new Map<string, EdgeVisualOverlay>()
@@ -393,7 +418,7 @@ export default function App() {
       if (matchedP !== undefined) {
         nodeMap.set(node.id, {
           role: 'matched',
-          accentColor: patternColor(matchedP),
+          accentColor: roleColor(matchedP),
           linkedHover: linkedTargetSet.has(node.id),
         })
       } else {
@@ -442,6 +467,7 @@ export default function App() {
     preset.target.edges,
     preset.pattern.edges,
     targetToPattern,
+    roleColor,
     linkedTargetSet,
     linkedAccentColor,
     controls,
@@ -767,16 +793,30 @@ export default function App() {
                 {autOrbits.length > 0 ? (
                   <>
                     <span className="font-medium text-slate-500">Equivalent nodes</span>
-                    {autOrbits.map((orbit, idx) => (
-                      <span
-                        key={orbit.join('-')}
-                        onMouseEnter={() => setHoveredEquivGroup(idx)}
-                        onMouseLeave={() => setHoveredEquivGroup(null)}
-                        className="cursor-default rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-900 ring-1 ring-inset ring-amber-200/80 transition hover:bg-amber-100"
-                      >
-                        {orbit.map((id) => preset.pattern.nodes[id]?.name ?? `P${id}`).join(' ↔ ')}
-                      </span>
-                    ))}
+                    {autOrbits.map((orbit, idx) => {
+                      const color = roleColor(orbit[0])
+                      const tint = roleTint(orbit[0])
+                      const isHot = hoveredEquivGroup === idx
+                      return (
+                        <span
+                          key={orbit.join('-')}
+                          onMouseEnter={() => setHoveredEquivGroup(idx)}
+                          onMouseLeave={() => setHoveredEquivGroup(null)}
+                          style={{
+                            backgroundColor: isHot ? color : tint,
+                            color: isHot ? '#FFFFFF' : '#0F172A',
+                            borderColor: color,
+                          }}
+                          className="inline-flex cursor-default items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-medium transition"
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: isHot ? '#FFFFFF' : color }}
+                          />
+                          {orbit.map((id) => preset.pattern.nodes[id]?.name ?? `P${id}`).join(' ↔ ')}
+                        </span>
+                      )
+                    })}
                   </>
                 ) : (
                   <span className="font-mono text-[10.5px] text-amber-800">
@@ -948,19 +988,23 @@ export default function App() {
           </span>
           {activeSolution && !showAllMatches ? (
             <div className="flex items-center gap-1.5">
-              {activeSolution.map((targetId, patternId) => {
-                const pNode = preset.pattern.nodes[patternId]
-                const tNode = preset.target.nodes[targetId]
-                const color = patternColor(patternId)
-                const tint = patternTint(patternId)
-                const isHot = linkedPatternSet.has(patternId)
+              {equivClasses.map((group) => {
+                const repId = group[0]
+                const color = roleColor(repId)
+                const tint = roleTint(repId)
+                const isHot = group.some((pId) => linkedPatternSet.has(pId))
+                const pNames = group.map((pId) => preset.pattern.nodes[pId]?.name ?? `P${pId}`)
+                const tIds = group
+                  .map((pId) => activeSolution[pId])
+                  .filter((id): id is number => id !== undefined)
+                const tNames = tIds.map((tId) => preset.target.nodes[tId]?.name ?? `T${tId}`)
                 return (
                   <button
-                    key={patternId}
+                    key={group.join('-')}
                     type="button"
-                    onMouseEnter={() => setHoveredPatternNode(patternId)}
+                    onMouseEnter={() => setHoveredPatternNode(repId)}
                     onMouseLeave={() => setHoveredPatternNode(null)}
-                    onClick={() => targetPaneRef.current?.focusNodes([targetId])}
+                    onClick={() => targetPaneRef.current?.focusNodes(tIds)}
                     style={{
                       backgroundColor: isHot ? color : tint,
                       color: isHot ? '#FFFFFF' : '#0F172A',
@@ -972,9 +1016,9 @@ export default function App() {
                       className="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: isHot ? '#FFFFFF' : color }}
                     />
-                    <span>{pNode?.name ?? `P${patternId}`}</span>
+                    <span>{pNames.join(', ')}</span>
                     <span className="opacity-60">→</span>
-                    <span>{tNode?.name ?? `T${targetId}`}</span>
+                    <span>{tNames.join(', ')}</span>
                   </button>
                 )
               })}
@@ -983,7 +1027,7 @@ export default function App() {
             <span className="flex items-center gap-1.5 font-mono text-xs text-slate-700 whitespace-nowrap">
               <span
                 className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: patternColor(allMatchesHoverTargets.patternId) }}
+                style={{ backgroundColor: roleColor(allMatchesHoverTargets.patternId) }}
               />
               <span className="font-semibold">{allMatchesHoverTargets.patternName}</span>
               <span className="text-slate-400">matches</span>

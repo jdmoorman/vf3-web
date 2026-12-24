@@ -230,9 +230,8 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
                 return isHot ? 13 : attrs.size
               },
               color: (attrs, state) => {
-                if (state.role === 'matched' && state.accentColor) return state.accentColor
-                if (state.role === 'signal' && state.accentColor) return state.accentColor
                 if (state.role === 'dimmed') return '#94A3B8'
+                if (state.accentColor) return state.accentColor
                 return attrs.baseColor
               },
               opacity: (_attrs, state) => {
