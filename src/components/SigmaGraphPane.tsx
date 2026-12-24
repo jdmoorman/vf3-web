@@ -199,7 +199,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
           },
           settings: {
             itemSizesReference: 'screen',
-            stagePadding: kind === 'pattern' ? 88 : 44,
+            stagePadding: kind === 'pattern' ? 56 : 56,
             enableNodeDrag: true,
             enableEdgeEvents: false,
             enableCameraRotation: false,
@@ -338,7 +338,22 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
         onClickRef.current?.(Number(node))
       })
 
+      let rafResizeId: number | null = null
+      const resizeObserver =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(() => {
+              if (rafResizeId !== null) cancelAnimationFrame(rafResizeId)
+              rafResizeId = requestAnimationFrame(() => {
+                rafResizeId = null
+                instance?.resize()
+              })
+            })
+          : null
+      resizeObserver?.observe(container)
+
       return () => {
+        if (rafResizeId !== null) cancelAnimationFrame(rafResizeId)
+        resizeObserver?.disconnect()
         instance?.kill()
         sigmaRef.current = null
       }

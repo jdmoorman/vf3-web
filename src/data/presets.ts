@@ -123,8 +123,7 @@ function makeKarateClubPreset(): PresetScenario {
     id: 'karate-club',
     name: "Zachary's Karate Club",
     tagline: '34 nodes · 78 edges · Mr. Hi vs. Officer factions',
-    description:
-      'Classic 1977 karate club split network (Mr. Hi vs. Officer factions). Cross-faction kite motif with optional tie-strength edge labels.',
+    description: 'Classic 1977 karate club split network (Mr. Hi vs. Officer factions).',
     defaultOptions: {
       induced: true,
       undirected: true,
