@@ -91,9 +91,12 @@ export default function App() {
   const [hoveredTargetNode, setHoveredTargetNode] = useState<number | null>(null)
   const [hoveredEquivGroup, setHoveredEquivGroup] = useState<number | null>(null)
 
-  // Resizable & draggable Pattern inset geometry (pixels)
+  // Draggable / resizable floating panels geometry
   const [insetPos, setInsetPos] = useState({ x: 12, y: 12 })
   const [insetSize, setInsetSize] = useState({ width: 356, height: 360 })
+  const [navPos, setNavPos] = useState<{ x: number; y: number } | null>(null)
+  const [targetPos, setTargetPos] = useState<{ x: number; y: number } | null>(null)
+  const [activePanel, setActivePanel] = useState<'pattern' | 'navigator' | 'target'>('pattern')
   const workspaceRef = useRef<HTMLElement | null>(null)
 
   const workerRef = useRef<VF3WorkerClient | null>(null)
@@ -101,50 +104,60 @@ export default function App() {
   const patternPaneRef = useRef<SigmaPaneHandle | null>(null)
   const targetPaneRef = useRef<SigmaPaneHandle | null>(null)
 
-  const startInsetDrag = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (e.button !== 0) return
-      if ((e.target as HTMLElement).closest('button')) return
-      e.preventDefault()
-      e.stopPropagation()
-      const targetEl = e.currentTarget
-      targetEl.setPointerCapture(e.pointerId)
+  const startFloatingDrag = useCallback(
+    (
+      panelId: 'pattern' | 'navigator' | 'target',
+      setPos: (pos: { x: number; y: number }) => void,
+    ) =>
+      (e: ReactPointerEvent<HTMLDivElement>) => {
+        if (e.button !== 0) return
+        if ((e.target as HTMLElement).closest('button')) return
+        e.preventDefault()
+        e.stopPropagation()
+        setActivePanel(panelId)
 
-      const startX = e.clientX
-      const startY = e.clientY
-      const origX = insetPos.x
-      const origY = insetPos.y
-      const bounds = workspaceRef.current?.getBoundingClientRect()
-      const maxX = bounds ? Math.max(8, Math.floor(bounds.width - insetSize.width - 8)) : 1200
-      const maxY = bounds ? Math.max(8, Math.floor(bounds.height - insetSize.height - 8)) : 800
+        const handleEl = e.currentTarget
+        const panelEl = handleEl.closest('[data-floating-panel]') as HTMLElement | null
+        const wsBounds = workspaceRef.current?.getBoundingClientRect()
+        const panelBounds = panelEl?.getBoundingClientRect()
+        if (!wsBounds || !panelBounds) return
 
-      const onMove = (ev: PointerEvent) => {
-        const dx = ev.clientX - startX
-        const dy = ev.clientY - startY
-        setInsetPos({
-          x: Math.min(maxX, Math.max(8, Math.round(origX + dx))),
-          y: Math.min(maxY, Math.max(8, Math.round(origY + dy))),
-        })
-      }
+        handleEl.setPointerCapture(e.pointerId)
+        const startX = e.clientX
+        const startY = e.clientY
+        const origX = Math.round(panelBounds.left - wsBounds.left)
+        const origY = Math.round(panelBounds.top - wsBounds.top)
+        const maxX = Math.max(8, Math.floor(wsBounds.width - panelBounds.width - 8))
+        const maxY = Math.max(8, Math.floor(wsBounds.height - panelBounds.height - 8))
 
-      const onUp = (ev: PointerEvent) => {
-        targetEl.releasePointerCapture(ev.pointerId)
-        targetEl.removeEventListener('pointermove', onMove)
-        targetEl.removeEventListener('pointerup', onUp)
-        targetEl.removeEventListener('pointercancel', onUp)
-      }
+        const onMove = (ev: PointerEvent) => {
+          const dx = ev.clientX - startX
+          const dy = ev.clientY - startY
+          setPos({
+            x: Math.min(maxX, Math.max(8, Math.round(origX + dx))),
+            y: Math.min(maxY, Math.max(8, Math.round(origY + dy))),
+          })
+        }
 
-      targetEl.addEventListener('pointermove', onMove)
-      targetEl.addEventListener('pointerup', onUp)
-      targetEl.addEventListener('pointercancel', onUp)
-    },
-    [insetPos.x, insetPos.y, insetSize.width, insetSize.height],
+        const onUp = (ev: PointerEvent) => {
+          handleEl.releasePointerCapture(ev.pointerId)
+          handleEl.removeEventListener('pointermove', onMove)
+          handleEl.removeEventListener('pointerup', onUp)
+          handleEl.removeEventListener('pointercancel', onUp)
+        }
+
+        handleEl.addEventListener('pointermove', onMove)
+        handleEl.addEventListener('pointerup', onUp)
+        handleEl.addEventListener('pointercancel', onUp)
+      },
+    [],
   )
 
   const startInsetResize = useCallback(
     (axis: 'x' | 'y' | 'both') => (e: ReactPointerEvent<HTMLDivElement>) => {
       e.preventDefault()
       e.stopPropagation()
+      setActivePanel('pattern')
       const targetEl = e.currentTarget
       targetEl.setPointerCapture(e.pointerId)
 
@@ -815,15 +828,26 @@ export default function App() {
           onClickNode={handleTargetNodeClick}
         />
 
-        {/* Top-Center Match Navigator + Integrated Mapping Dock */}
+        {/* Draggable Match Navigator + Integrated Mapping Dock */}
         <div
           id="match-navigator-dock"
-          className="absolute top-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center rounded-xl border border-slate-200/90 bg-white/95 shadow-sm backdrop-blur-sm"
+          data-floating-panel
+          onPointerDown={() => setActivePanel('navigator')}
+          style={navPos ? { left: navPos.x, top: navPos.y } : undefined}
+          className={`absolute flex max-w-[calc(100%-24px)] flex-col items-center rounded-xl border border-slate-200/90 bg-white/95 shadow-sm backdrop-blur-sm ${
+            navPos ? '' : 'top-3 left-1/2 -translate-x-1/2'
+          } ${activePanel === 'navigator' ? 'z-30' : 'z-20'}`}
         >
           {solutions.length > 0 ? (
             <>
-              {/* Stepper Controls Row */}
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+              {/* Draggable Stepper Controls Row */}
+              <div
+                id="match-navigator-header"
+                title="Drag to move match navigator"
+                onPointerDown={startFloatingDrag('navigator', setNavPos)}
+                className="flex w-full cursor-grab items-center justify-center gap-1.5 px-2.5 py-1.5 select-none active:cursor-grabbing"
+              >
+                <GripVertical className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
                 <button
                   id="btn-match-prev"
                   type="button"
@@ -932,29 +956,39 @@ export default function App() {
               </div>
             </>
           ) : (
-            <span className="px-4 py-2 text-xs font-medium text-slate-500">
-              {solving ? 'Searching…' : 'No matches found under current rules'}
-            </span>
+            <div
+              id="match-navigator-header"
+              title="Drag to move match navigator"
+              onPointerDown={startFloatingDrag('navigator', setNavPos)}
+              className="flex cursor-grab items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-500 select-none active:cursor-grabbing"
+            >
+              <GripVertical className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
+              <span>{solving ? 'Searching…' : 'No matches found under current rules'}</span>
+            </div>
           )}
         </div>
 
         {/* Draggable & Resizable Pattern Inset */}
         <section
           id="pattern-inset"
+          data-floating-panel
           aria-label="Pattern graph inset"
+          onPointerDown={() => setActivePanel('pattern')}
           style={{
             left: insetPos.x,
             top: insetPos.y,
             width: insetSize.width,
             height: insetSize.height,
           }}
-          className="absolute z-20 flex flex-col overflow-hidden rounded-xl border border-slate-200/95 bg-white/95 shadow-md backdrop-blur-sm"
+          className={`absolute flex flex-col overflow-hidden rounded-xl border border-slate-200/95 bg-white/95 shadow-md backdrop-blur-sm ${
+            activePanel === 'pattern' ? 'z-30' : 'z-20'
+          }`}
         >
           {/* Draggable Inset Header */}
           <div
             id="pattern-inset-header"
             title="Drag to move pattern inset"
-            onPointerDown={startInsetDrag}
+            onPointerDown={startFloatingDrag('pattern', setInsetPos)}
             className="flex h-9 shrink-0 cursor-grab items-center justify-between border-b border-slate-200/80 bg-white px-2.5 select-none active:cursor-grabbing"
           >
             <div className="flex items-center gap-1">
@@ -1123,15 +1157,29 @@ export default function App() {
           </div>
         </section>
 
-        {/* Top-Right Rectangular Target Info Panel + Target View Controls */}
+        {/* Draggable Rectangular Target Info Panel + Target View Controls */}
         <aside
+          id="target-info-panel"
+          data-floating-panel
           aria-label="Target information"
-          className="absolute top-3 right-3 z-20 w-[248px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border border-slate-200/90 bg-white/94 shadow-sm backdrop-blur-xs"
+          onPointerDown={() => setActivePanel('target')}
+          style={targetPos ? { left: targetPos.x, top: targetPos.y } : undefined}
+          className={`absolute w-[248px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border border-slate-200/90 bg-white/94 shadow-sm backdrop-blur-xs ${
+            targetPos ? '' : 'top-3 right-3'
+          } ${activePanel === 'target' ? 'z-30' : 'z-20'}`}
         >
-          <div className="flex h-9 items-center justify-between border-b border-slate-100 px-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Target
-            </h2>
+          <div
+            id="target-info-header"
+            title="Drag to move target info panel"
+            onPointerDown={startFloatingDrag('target', setTargetPos)}
+            className="flex h-9 cursor-grab items-center justify-between border-b border-slate-100 px-2.5 select-none active:cursor-grabbing"
+          >
+            <div className="flex items-center gap-1">
+              <GripVertical className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Target
+              </h2>
+            </div>
             <div className="flex items-center gap-0.5">
               <button
                 id="btn-target-focus"
