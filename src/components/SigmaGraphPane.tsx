@@ -177,7 +177,7 @@ export const SigmaGraphPane = forwardRef<SigmaPaneHandle, SigmaGraphPaneProps>(
             edges: {
               paths: [pathLine(), pathCurved({ segments: 20 }), pathLoop({ segments: 24 })],
               extremities: [extremityArrow({ lengthRatio: 4.2, widthRatio: 3.3, margin: 1.5 })],
-              defaultHead: 'arrow',
+              defaultHead: 'none',
               label: {
                 keepUpright: true,
                 textBorder: { width: 2.5, color: '#FFFFFF' },
